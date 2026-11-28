@@ -1,0 +1,14 @@
+{
+  "name": "greenway-bos",
+  "version": "1.0.0",
+  "description": "Greenway Solutions — Business Operating System (BOS): Solo-Founder Sales CRM, Lead Sorter Agent, Read-Only WhatsApp/Email Listener Inbox, Full Agency PM Suite & ZAR Non-VAT Invoice Maker.",
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "dev": "node --watch server.mjs",
+    "test": "node --test tests/bos.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
