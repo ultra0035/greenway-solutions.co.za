@@ -1,6 +1,6 @@
-// Contacts Directory — Searchable CRM table with Save Date, Likes/Followers, Listener Watch Toggle, CSV Export
+// Contacts CRM Directory — Clean Production Table (No Listener API column, shows 4-day follow-up status)
 
-import { esc, formatCompact, formatZar, stageBadgeClass, PIPELINE_STAGES, todayIso } from '../data.js';
+import { esc, formatCompact, formatZar, daysSince, stageBadgeClass, PIPELINE_STAGES, todayIso } from '../data.js';
 import { scoreLead } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, showToast, openModal } from '../store.js';
@@ -11,6 +11,7 @@ let stageFilter = 'All';
 
 export function renderContacts() {
   const all = store.state.contacts || [];
+  const unsentIds = new Set(store.state.messages.filter((m) => m.status === 'unsent').map((m) => m.contactId));
   const filtered = all.filter((c) => {
     if (platformFilter !== 'All' && c.platform !== platformFilter) return false;
     if (stageFilter !== 'All' && c.stage !== stageFilter) return false;
@@ -25,18 +26,16 @@ export function renderContacts() {
   const ttCount = all.filter((c) => c.platform === 'TikTok').length;
   const fbCount = all.filter((c) => c.platform === 'Facebook').length;
   const noWebCount = all.filter((c) => !c.website || !c.website.trim()).length;
-  const listenCount = all.filter((c) => c.listeningEnabled).length;
-  const listenPct = all.length ? Math.round((listenCount / all.length) * 100) : 0;
   const hotCount = all.filter((c) => c.heatScore === 'Hot').length;
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Contacts CRM</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved leads & contacts · Tracking Save Date, social metrics, and active Read-Only Listener watch.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved lead(s) · Tracking Save Date, social metrics, and 4-day follow-up status.</p>
       </div>
       <div class="flex gap-2 flex-wrap">
-        <button class="btn" id="contacts-export-csv">${icon('download')} Export CSV</button>
+        <button class="btn" id="contacts-export-csv" ${all.length ? '' : 'disabled'}>${icon('download')} Export CSV</button>
         <button class="btn btn-primary" id="contacts-add-btn">${icon('plus')} Add Contact</button>
       </div>
     </div>
@@ -46,22 +45,22 @@ export function renderContacts() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Total Contacts</span><span class="badge badge-brand">${hotCount} Hot</span></div>
         <div class="kpi-value">${all.length}</div>
-        <div class="kpi-meta">Showing ${filtered.length} matching current filters</div>
+        <div class="kpi-meta">Showing ${filtered.length} matching filters</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Platform Split</span><span class="badge badge-sky">Lead Sorter</span></div>
         <div class="kpi-value">${ttCount} <span class="text-muted" style="font-size:14px">TT</span> / ${fbCount} <span class="text-muted" style="font-size:14px">FB</span></div>
-        <div class="kpi-meta">TikTok vs. Facebook business profiles</div>
+        <div class="kpi-meta">TikTok vs. Facebook leads</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>No-Website Leads</span><span class="badge badge-amber">Opportunity</span></div>
         <div class="kpi-value">${noWebCount}</div>
-        <div class="kpi-meta">Prime targets with zero web presence</div>
+        <div class="kpi-meta">Zero web presence targets</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Listener Watch Active</span><span class="badge badge-brand">${listenPct}%</span></div>
-        <div class="kpi-value">${listenCount}</div>
-        <div class="kpi-meta">Tracking outbound & inbound events</div>
+        <div class="kpi-label"><span>Unsent 4d Follow-Ups</span><span class="badge badge-amber">Action</span></div>
+        <div class="kpi-value">${unsentIds.size}</div>
+        <div class="kpi-meta">Auto-prepared after 4 days silent</div>
       </div>
     </div>
 
@@ -82,66 +81,87 @@ export function renderContacts() {
       </div>
     </div>
 
-    <div class="table-wrap">
-      <table class="data-table">
-        <thead>
-          <tr>
-            <th>Company & Contact</th>
-            <th>Platform & Metrics</th>
-            <th>Phone & Email</th>
-            <th>Website</th>
-            <th>Save Date</th>
-            <th>Pipeline Stage</th>
-            <th>Offer Value (ZAR)</th>
-            <th>Listener</th>
-            <th>Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${filtered.map((c) => `
+    ${filtered.length ? `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
             <tr>
-              <td>
-                <div class="flex items-center gap-2">
-                  <span class="font-semibold">${esc(c.company)}</span>
-                  <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(c.heatScore || 'Warm')}</span>
-                </div>
-                <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
-              </td>
-              <td>
-                <span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span>
-                <div class="mono text-xs text-muted mt-2">${formatCompact(c.followers)} fol · ${formatCompact(c.likes)} likes</div>
-              </td>
-              <td>
-                <div class="mono text-xs">${esc(c.phone)}</div>
-                <div class="text-xs text-muted">${esc(c.email)}</div>
-              </td>
-              <td class="text-xs">
-                ${c.website ? `<a href="${esc(c.website)}" target="_blank" style="color:var(--sage)">${esc(c.website.replace(/^https?:\/\//, ''))}</a>` : `<span class="badge badge-amber">No Website</span>`}
-              </td>
-              <td class="mono text-xs">${esc(c.saveDate)}</td>
-              <td><span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span></td>
-              <td class="mono text-xs font-semibold">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : '<span class="text-muted" style="font-weight:400">TBD (Offer)</span>'}</td>
-              <td>
-                <button class="btn btn-xs ${c.listeningEnabled ? 'btn-primary' : ''}" data-toggle-listen="${esc(c.id)}">
-                  ${c.listeningEnabled ? 'ON' : 'OFF'}
-                </button>
-              </td>
-              <td>
-                <div class="flex gap-2">
-                  <button class="btn btn-xs" data-contact-inbox="${esc(c.id)}">Inbox & 3 Replies</button>
-                </div>
-              </td>
+              <th>Company & Contact</th>
+              <th>Platform & Metrics</th>
+              <th>Phone & Email</th>
+              <th>Website</th>
+              <th>Save Date</th>
+              <th>Pipeline Stage</th>
+              <th>Offer Value (ZAR)</th>
+              <th>Follow-Up Status</th>
+              <th>Actions</th>
             </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            ${filtered.map((c) => {
+              const hasUnsent = unsentIds.has(c.id);
+              const d = c.lastOutboundAt && (!c.lastInboundAt || c.lastInboundAt < c.lastOutboundAt) ? daysSince(c.lastOutboundAt) : null;
+              const statusHtml = hasUnsent
+                ? `<span class="badge badge-amber">UNSENT Draft</span>`
+                : c.lastInboundAt && (!c.lastOutboundAt || c.lastInboundAt >= c.lastOutboundAt)
+                  ? `<span class="badge badge-brand">Replied</span>`
+                  : d !== null
+                    ? `<span class="badge">${d}d since sent</span>`
+                    : `<span class="text-xs text-muted">Not contacted</span>`;
+              return `
+                <tr>
+                  <td>
+                    <div class="flex items-center gap-2">
+                      <span class="font-semibold">${esc(c.company)}</span>
+                      <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(c.heatScore || 'Warm')}</span>
+                    </div>
+                    <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
+                  </td>
+                  <td>
+                    <span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span>
+                    <div class="mono text-xs text-muted mt-2">${formatCompact(c.followers)} fol · ${formatCompact(c.likes)} likes</div>
+                  </td>
+                  <td>
+                    <div class="mono text-xs">${esc(c.phone || '—')}</div>
+                    <div class="text-xs text-muted">${esc(c.email || '—')}</div>
+                  </td>
+                  <td class="text-xs">
+                    ${c.website ? `<a href="${esc(c.website)}" target="_blank" style="color:var(--sage)">${esc(c.website.replace(/^https?:\/\//, ''))}</a>` : `<span class="badge badge-amber">No Website</span>`}
+                  </td>
+                  <td class="mono text-xs">${esc(c.saveDate)}</td>
+                  <td><span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span></td>
+                  <td class="mono text-xs font-semibold">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : '<span class="text-muted" style="font-weight:400">TBD (Offer)</span>'}</td>
+                  <td>${statusHtml}</td>
+                  <td>
+                    <div class="flex gap-2">
+                      <button class="btn btn-xs btn-primary" data-contact-inbox="${esc(c.id)}">Outreach Desk</button>
+                      <button class="btn btn-xs btn-ghost" data-del-contact="${esc(c.id)}" title="Delete">✕</button>
+                    </div>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    ` : `
+      <div class="card" style="text-align:center;padding:42px 20px">
+        <h3 style="margin:0 0 6px;font-size:17px">${all.length ? 'No Contacts Match Filters' : 'No Contacts Yet'}</h3>
+        <p class="text-muted text-sm" style="margin:0 auto 16px;max-width:420px">
+          ${all.length ? 'Adjust your search or filters above.' : 'Add your first lead manually or drop TikTok/Facebook business profile screenshots into Lead Sorter Agent.'}
+        </p>
+        <div class="flex justify-center gap-2" style="justify-content:center">
+          <button class="btn btn-primary" id="contacts-empty-add">${icon('plus')} Add First Contact</button>
+          <button class="btn" data-go="lead-sorter">${icon('sparkles')} Open Lead Sorter</button>
+        </div>
+      </div>
+    `}
   `;
 }
 
 function openAddContactModal() {
   openModal({
-    title: 'Add New Contact Manually',
+    title: 'Add New Contact',
     bodyHtml: `
       <form id="add-contact-form" class="form-grid">
         <div class="field"><label>Contact Name *</label><input class="input" name="name" required placeholder="e.g. Lerato Maseko" /></div>
@@ -155,10 +175,10 @@ function openAddContactModal() {
         <div class="field span-2"><label>Website Link</label><input class="input" name="website" placeholder="https://... (leave blank if no website)" /></div>
         <div class="field"><label>Followers</label><input class="input mono" type="number" name="followers" value="0" /></div>
         <div class="field"><label>Likes</label><input class="input mono" type="number" name="likes" value="0" /></div>
-        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key profile observations, pain points, opportunities... (Offer deal value will be set when lead reaches Offer stage)"></textarea></div>
+        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key observations (Offer value will be entered once lead reaches Offer stage)"></textarea></div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="ac-cancel">Cancel</button><button class="btn btn-primary" id="ac-save">Save Contact & Start Listening</button>`,
+    footerHtml: `<button class="btn" id="ac-cancel">Cancel</button><button class="btn btn-primary" id="ac-save">Save Contact</button>`,
     onMount(modalRoot, close) {
       modalRoot.querySelector('#ac-cancel')?.addEventListener('click', close);
       modalRoot.querySelector('#ac-save')?.addEventListener('click', () => {
@@ -179,28 +199,23 @@ function openAddContactModal() {
           likes: Number(fd.get('likes')) || 0,
           extractedInfo: String(fd.get('extractedInfo') || '').trim(),
           saveDate: todayIso(),
-          listeningEnabled: true,
-          listeningChannels: { whatsapp: true, email: true },
           stage: '1st Outreach',
           outboundCount: 0,
-          unreadCount: 0,
-          unreadWhatsapp: 0,
-          unreadEmail: 0,
           notes: '',
         };
         const scored = scoreLead(draft);
-        store.update((s) => ({
-          ...s,
-          contacts: [{ ...draft, ...scored }, ...s.contacts],
-        }));
+        store.update((s) => ({ ...s, contacts: [{ ...draft, ...scored }, ...s.contacts] }));
         close();
-        showToast(`Saved ${draft.company} — Read-Only Listener ON`);
+        showToast(`Saved ${draft.company} to Contacts (1st Outreach)`);
       });
     },
   });
 }
 
 export function bindContacts(root) {
+  root.querySelectorAll('[data-go]').forEach((btn) => {
+    btn.addEventListener('click', () => store.navigate(btn.getAttribute('data-go')));
+  });
   root.querySelector('#contacts-search')?.addEventListener('input', (e) => {
     searchQ = e.target.value;
     store.emit();
@@ -219,26 +234,26 @@ export function bindContacts(root) {
     store.emit();
   });
   root.querySelector('#contacts-add-btn')?.addEventListener('click', openAddContactModal);
-
-  root.querySelectorAll('[data-toggle-listen]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-toggle-listen');
-      store.update((s) => ({
-        ...s,
-        contacts: s.contacts.map((c) => (c.id === id ? { ...c, listeningEnabled: !c.listeningEnabled } : c)),
-      }));
-      showToast('Updated Read-Only Listener watch status');
-    });
-  });
+  root.querySelector('#contacts-empty-add')?.addEventListener('click', openAddContactModal);
 
   root.querySelectorAll('[data-contact-inbox]').forEach((btn) => {
+    btn.addEventListener('click', () => store.navigate('inbox', { inboxContactId: btn.getAttribute('data-contact-inbox') }));
+  });
+
+  root.querySelectorAll('[data-del-contact]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      store.navigate('inbox', { inboxContactId: btn.getAttribute('data-contact-inbox') });
+      const id = btn.getAttribute('data-del-contact');
+      store.update((s) => ({
+        ...s,
+        contacts: s.contacts.filter((c) => c.id !== id),
+        messages: s.messages.filter((m) => m.contactId !== id),
+      }));
+      showToast('Contact deleted');
     });
   });
 
   root.querySelector('#contacts-export-csv')?.addEventListener('click', () => {
-    const headers = ['Company', 'Name', 'Industry', 'Platform', 'Phone', 'Email', 'Website', 'Followers', 'Likes', 'Save Date', 'Stage', 'Deal ZAR'];
+    const headers = ['Company', 'Name', 'Industry', 'Platform', 'Phone', 'Email', 'Website', 'Followers', 'Likes', 'Save Date', 'Stage', 'Offer Value ZAR'];
     const rows = store.state.contacts.map((c) => [
       c.company, c.name, c.industry, c.platform, c.phone, c.email, c.website, c.followers, c.likes, c.saveDate, c.stage, c.dealValueZar,
     ]);

@@ -1,4 +1,4 @@
-// Greenway Solutions BOS — Main Application Router, Shell, Live Stopwatch Ticker & Theme Sync
+// Greenway Solutions BOS — Production Application Router, Shell, Stopwatch Ticker & Supabase Hydration
 
 import { esc, formatDuration } from './data.js';
 import { computeAnalytics } from './engine.js';
@@ -17,16 +17,16 @@ import { renderAnalytics, bindAnalytics } from './views/analytics.js';
 import { renderSettings, bindSettings } from './views/settings.js';
 
 const ROUTE_META = {
-  overview: { title: 'Command Overview', sub: 'Executive founder pulse', render: renderOverview, bind: bindOverview },
-  'lead-sorter': { title: 'Lead Sorter Agent', sub: '100+ TikTok & Facebook screenshot batch sorter', render: renderLeadSorter, bind: bindLeadSorter },
-  contacts: { title: 'Contacts CRM', sub: 'Saved leads, Save Date & listener watch', render: renderContacts, bind: bindContacts },
-  inbox: { title: 'Listener Inbox', sub: 'Read-only WhatsApp + Hostking Email & 3-Reply Copilot', render: renderInbox, bind: bindInbox },
-  pipeline: { title: 'Outreach Pipeline', sub: '9-stage Kanban & Won conversion', render: renderPipeline, bind: bindPipeline },
-  calendar: { title: 'Meeting Calendar', sub: 'Month, Week & Agenda synced to Booked Meeting', render: renderCalendar, bind: bindCalendar },
-  clients: { title: 'Clients & PM Suite', sub: 'Current/Old projects, Kanban, Time Tracker & Portals', render: renderClients, bind: bindClients },
+  overview: { title: 'Command Overview', sub: 'Founder production pulse', render: renderOverview, bind: bindOverview },
+  'lead-sorter': { title: 'Lead Sorter Agent', sub: 'TikTok & Facebook screenshot batch sorter', render: renderLeadSorter, bind: bindLeadSorter },
+  contacts: { title: 'Contacts CRM', sub: 'Saved leads, Save Date & 4-day follow-up status', render: renderContacts, bind: bindContacts },
+  inbox: { title: 'Outreach & Reply Desk', sub: 'Manual WhatsApp/Email logging, AI 3-reply drafts & 4-day queue', render: renderInbox, bind: bindInbox },
+  pipeline: { title: 'Outreach Pipeline', sub: 'Manual 9-stage Kanban & Offer-stage ZAR pricing', render: renderPipeline, bind: bindPipeline },
+  calendar: { title: 'Meeting Calendar', sub: 'Month Grid, Week & Agenda synced to Booked Meeting', render: renderCalendar, bind: bindCalendar },
+  clients: { title: 'Clients & PM Suite', sub: 'Once-Off Staged Projects, Monthly Retainers, Kanban & Portals', render: renderClients, bind: bindClients },
   finance: { title: 'Retainers & Invoices', sub: 'ZAR Non-VAT Invoice Maker & Payments', render: renderFinance, bind: bindFinance },
   analytics: { title: 'Analytics', sub: 'Funnel conversion, channel rates & R1M VAT tracker', render: renderAnalytics, bind: bindAnalytics },
-  settings: { title: 'Settings & Phase 2', sub: 'Brand, SA EFT banking & live API webhooks', render: renderSettings, bind: bindSettings },
+  settings: { title: 'Supabase & Brand', sub: 'Database connection, SA EFT banking & backups', render: renderSettings, bind: bindSettings },
 };
 
 function parseInitialRoute() {
@@ -59,7 +59,6 @@ function renderApp() {
   const { state, ui } = store;
   document.documentElement.setAttribute('data-theme', state.theme || 'dark');
 
-  // Standalone Client-Facing Status Portal (Zero internal BOS chrome)
   if (ui.route === 'portal' && ui.portalProjectId) {
     appEl.innerHTML = renderClientPortal(ui.portalProjectId);
     bindClientPortal(appEl);
@@ -71,6 +70,7 @@ function renderApp() {
   const stats = computeAnalytics(state);
   const queuedLeads = (state.leadSorterQueue || []).length;
   const activeProjects = state.projects.filter((p) => p.status === 'Current').length;
+  const sbLive = Boolean(state.supabase?.connected && state.supabase?.url);
 
   const navGroups = [
     {
@@ -81,8 +81,8 @@ function renderApp() {
       label: 'Growth Engine',
       items: [
         { id: 'lead-sorter', label: 'Lead Sorter Agent', icon: 'sparkles', badge: queuedLeads || null, subtle: true },
-        { id: 'contacts', label: 'Contacts', icon: 'users', badge: state.contacts.length, subtle: true },
-        { id: 'inbox', label: 'Listener Inbox', icon: 'inbox', badge: stats.unreadTotal || null, subtle: false },
+        { id: 'contacts', label: 'Contacts', icon: 'users', badge: state.contacts.length || null, subtle: true },
+        { id: 'inbox', label: 'Outreach & Replies', icon: 'inbox', badge: stats.unsentCount || null, subtle: false },
         { id: 'pipeline', label: 'Outreach Pipeline', icon: 'kanban' },
         { id: 'calendar', label: 'Calendar', icon: 'calendar' },
       ],
@@ -90,14 +90,14 @@ function renderApp() {
     {
       label: 'Delivery & Finance',
       items: [
-        { id: 'clients', label: 'Clients & Projects', icon: 'briefcase', badge: activeProjects, subtle: true },
+        { id: 'clients', label: 'Clients & Projects', icon: 'briefcase', badge: activeProjects || null, subtle: true },
         { id: 'finance', label: 'Retainers & Invoices', icon: 'receipt' },
         { id: 'analytics', label: 'Analytics', icon: 'chart' },
       ],
     },
     {
       label: 'System',
-      items: [{ id: 'settings', label: 'Brand & Phase 2 APIs', icon: 'settings' }],
+      items: [{ id: 'settings', label: 'Supabase & Settings', icon: 'settings' }],
     },
   ];
 
@@ -130,9 +130,9 @@ function renderApp() {
         <div class="sidebar-footer">
           <div class="listener-pill" style="width:100%;justify-content:center">
             <span class="listener-dot"></span>
-            <span>Listener: ${stats.listeningCount} Active</span>
+            <span>${sbLive ? 'Supabase Connected' : 'Local Mode · Connect DB'}</span>
           </div>
-          <div class="text-xs text-muted mt-2" style="text-align:center">BOS v1 · Solo Founder · ZAR Non-VAT</div>
+          <div class="text-xs text-muted mt-2" style="text-align:center">BOS v3 Production · ZAR Non-VAT</div>
         </div>
       </aside>
 
@@ -147,11 +147,11 @@ function renderApp() {
           </div>
           <div class="topbar-actions">
             ${ui.activeTimer ? `
-              <button class="btn btn-sm btn-danger mono" id="topbar-timer-pill" title="Jump to active timer">
+              <button class="btn btn-sm btn-danger mono" id="topbar-timer-pill">
                 ● ${formatDuration(Math.floor((Date.now() - ui.activeTimer.startedAt) / 1000))}
               </button>
             ` : ''}
-            <button class="btn btn-sm" id="bos-theme-btn" title="Toggle Dark / Light Theme">
+            <button class="btn btn-sm" id="bos-theme-btn">
               ${state.theme === 'dark' ? icon('sun', 14) : icon('moon', 14)}
               <span>${state.theme === 'dark' ? 'Light' : 'Dark'}</span>
             </button>
@@ -165,7 +165,6 @@ function renderApp() {
     </div>
   `;
 
-  // Global Shell Bindings
   appEl.querySelectorAll('[data-nav]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.getAttribute('data-nav');
@@ -187,14 +186,12 @@ function renderApp() {
     }
   });
 
-  // Bind Current View
   const viewRoot = appEl.querySelector('#bos-view-root');
   if (viewRoot && typeof meta.bind === 'function') {
     meta.bind(viewRoot);
   }
 }
 
-// Live 1-second stopwatch update without full re-render
 setInterval(() => {
   const timer = store.ui.activeTimer;
   if (!timer) return;
@@ -212,4 +209,4 @@ setInterval(() => {
 parseInitialRoute();
 store.subscribe(renderApp);
 renderApp();
-store.hydrateFromServer();
+store.hydrateRemote();

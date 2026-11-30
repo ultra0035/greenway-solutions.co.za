@@ -1,9 +1,9 @@
-// 9-Stage Outreach & Messaging Sales Pipeline
-// Top KPI Score Cards + Ordered 1→9 Stage Stepper + Sort Controls + 1-Click Advance
-// Deal Value is strictly set once a lead reaches Offer stage (auto-prompts Set Offer Modal + inline Edit)
+// Manual 9-Stage Sales Pipeline (Zero external API automation)
+// Drag-and-drop, 1-click Advance, Offer-stage ZAR Deal Value prompt, and 4-day UNSENT follow-up badges.
+// Moving a lead to Won converts directly into Client + Once-Off Staged Project or Monthly Retainer.
 
-import { PIPELINE_STAGES, isStagePriced, esc, formatZar, formatCompact, stageBadgeClass, todayIso } from '../data.js';
-import { computeAnalytics } from '../engine.js';
+import { PIPELINE_STAGES, isStagePriced, esc, formatZar, formatCompact, stageBadgeClass, daysSince, todayIso } from '../data.js';
+import { computeAnalytics, runFourDayFollowUpCheck } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, openModal, showToast } from '../store.js';
 
@@ -11,16 +11,9 @@ const HEAT_RANK = { Hot: 3, Warm: 2, Cold: 1 };
 
 function sortStageCards(cards, sortBy) {
   const copy = [...cards];
-  if (sortBy === 'heat') {
-    return copy.sort((a, b) => (HEAT_RANK[b.heatScore] || 0) - (HEAT_RANK[a.heatScore] || 0));
-  }
-  if (sortBy === 'value') {
-    return copy.sort((a, b) => (Number(b.dealValueZar) || 0) - (Number(a.dealValueZar) || 0));
-  }
-  if (sortBy === 'az') {
-    return copy.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
-  }
-  // newest saveDate first
+  if (sortBy === 'heat') return copy.sort((a, b) => (HEAT_RANK[b.heatScore] || 0) - (HEAT_RANK[a.heatScore] || 0));
+  if (sortBy === 'value') return copy.sort((a, b) => (Number(b.dealValueZar) || 0) - (Number(a.dealValueZar) || 0));
+  if (sortBy === 'az') return copy.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
   return copy.sort((a, b) => (b.saveDate || '').localeCompare(a.saveDate || ''));
 }
 
@@ -29,7 +22,7 @@ export function openSetOfferValueModal(contact, targetStage = contact.stage, aft
     title: `Set Offer Deal Value (ZAR) — ${esc(contact.company)}`,
     bodyHtml: `
       <p class="text-secondary text-sm" style="margin-top:0">
-        Deal value is captured starting at the <strong>Offer</strong> stage so your ZAR pipeline forecast stays 100% real (no guessed numbers on cold leads).
+        Deal value is strictly recorded from the <strong>Offer</strong> stage onward so your ZAR pipeline forecast stays real.
       </p>
       <form id="offer-val-form" class="form-grid mt-3">
         <div class="field span-2">
@@ -38,14 +31,11 @@ export function openSetOfferValueModal(contact, targetStage = contact.stage, aft
         </div>
         <div class="field span-2">
           <label>Offer Scope / Proposal Notes</label>
-          <textarea class="textarea" name="notes" placeholder="e.g. R35,000 build + R7,500/m optional retainer...">${esc(contact.notes || '')}</textarea>
+          <textarea class="textarea" name="notes" placeholder="e.g. Once-off project (Admin fee + 3 payment stages) or Monthly Retainer...">${esc(contact.notes || '')}</textarea>
         </div>
       </form>
     `,
-    footerHtml: `
-      <button class="btn" id="ov-cancel">Cancel</button>
-      <button class="btn btn-primary" id="ov-save">${icon('check')} Save ZAR Offer Value</button>
-    `,
+    footerHtml: `<button class="btn" id="ov-cancel">Cancel</button><button class="btn btn-primary" id="ov-save">${icon('check')} Save ZAR Offer Value</button>`,
     onMount(modalRoot, close) {
       modalRoot.querySelector('#ov-cancel')?.addEventListener('click', close);
       modalRoot.querySelector('#ov-save')?.addEventListener('click', () => {
@@ -60,13 +50,9 @@ export function openSetOfferValueModal(contact, targetStage = contact.stage, aft
             c.id === contact.id ? { ...c, stage: targetStage, dealValueZar, notes } : c
           ),
           automationLog: [
-            {
-              id: `al_${Date.now()}`,
-              timestamp: new Date().toISOString(),
-              text: `${contact.company} priced at ${formatZar(dealValueZar)} in ${targetStage} stage.`,
-            },
+            { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `${contact.company} priced at ${formatZar(dealValueZar)} in ${targetStage}.` },
             ...(s.automationLog || []),
-          ].slice(0, 30),
+          ].slice(0, 40),
         }));
         close();
         showToast(`Set ${contact.company} offer value to ${formatZar(dealValueZar)}`);
@@ -79,37 +65,57 @@ export function openSetOfferValueModal(contact, targetStage = contact.stage, aft
 export function openWonConversionModal(contact) {
   const existingClient = store.state.clients.find((cl) => cl.contactId === contact.id || cl.company === contact.company);
   if (existingClient) {
-    showToast(`${contact.company} marked Won (already linked to Client directory)`);
+    showToast(`${contact.company} marked Won (already in Client directory)`);
     return;
   }
 
   openModal({
     title: `Deal Won! Convert ${esc(contact.company)} into Client & Project`,
     bodyHtml: `
-      <p class="text-secondary text-sm" style="margin-top:0">
-        Congrats! Moving <strong>${esc(contact.company)}</strong> to <strong>Won</strong> automatically creates their Client profile, seeds an active Project with Kanban board & Client Portal, and attaches an optional Monthly Retainer.
-      </p>
-      <form id="won-convert-form" class="form-grid mt-3">
-        <div class="field span-2"><label>Project Name</label><input class="input" name="projectName" value="${esc(contact.company)} — Digital Growth Build" required /></div>
-        <div class="field"><label>Agreed Project Budget (ZAR · No Tax)</label><input class="input mono" type="number" name="budgetZar" value="${contact.dealValueZar || 25000}" /></div>
-        <div class="field"><label>Target Launch Date</label><input class="input mono" type="date" name="targetEndDate" value="2026-12-20" /></div>
-        <div class="field"><label>Monthly Retainer (ZAR — 0 if none)</label><input class="input mono" type="number" name="retainerZar" value="7500" /></div>
-        <div class="field"><label>Retainer Title</label><input class="input" name="retainerTitle" value="Monthly Care & Growth Optimization" /></div>
-        <div class="field span-2"><label>Project Summary</label><textarea class="textarea" name="summary">${esc(contact.extractedInfo || 'Custom Greenway Solutions engagement.')}</textarea></div>
+      <form id="won-convert-form" class="form-grid">
+        <div class="field span-2"><label>Project Name *</label><input class="input" name="projectName" value="${esc(contact.company)} — Project" required /></div>
+        <div class="field span-2">
+          <label>Billing Model *</label>
+          <select class="select" name="billingType" id="won-billing-type">
+            <option value="once_off">Once-Off Project (Admin/Onboarding Fee + Staged Project Fee)</option>
+            <option value="monthly_retainer">Monthly Retainer (Admin/Onboarding + Software Setup + Monthly Fee)</option>
+          </select>
+        </div>
+        <div class="field"><label>Admin / Onboarding Fee (ZAR)</label><input class="input mono" type="number" name="adminOnboardFeeZar" value="2500" /></div>
+        <div class="field"><label>Software Setup Fee (ZAR)</label><input class="input mono" type="number" name="softwareSetupFeeZar" value="0" /></div>
+        <div class="field" id="won-proj-fee-wrap"><label>Project Fee — Paid in Stages (ZAR)</label><input class="input mono" type="number" name="projectFeeZar" value="${contact.dealValueZar || 25000}" /></div>
+        <div class="field" id="won-monthly-fee-wrap" style="display:none"><label>Monthly Retainer Fee (ZAR / mo)</label><input class="input mono" type="number" name="monthlyFeeZar" value="7500" /></div>
+        <div class="field"><label>Target Delivery / Start</label><input class="input mono" type="date" name="targetEndDate" value="${todayIso()}" /></div>
       </form>
     `,
-    footerHtml: `
-      <button class="btn" id="won-skip">Keep in Pipeline Only</button>
-      <button class="btn btn-primary" id="won-confirm">${icon('check')} Create Client, Project & Retainer</button>
-    `,
+    footerHtml: `<button class="btn" id="won-skip">Pipeline Only</button><button class="btn btn-primary" id="won-confirm">${icon('check')} Create Client & Project</button>`,
     onMount(modalRoot, close) {
+      const sel = modalRoot.querySelector('#won-billing-type');
+      const syncFields = () => {
+        const isRet = sel.value === 'monthly_retainer';
+        modalRoot.querySelector('#won-proj-fee-wrap').style.display = isRet ? 'none' : 'flex';
+        modalRoot.querySelector('#won-monthly-fee-wrap').style.display = isRet ? 'flex' : 'none';
+      };
+      sel?.addEventListener('change', syncFields);
+
       modalRoot.querySelector('#won-skip')?.addEventListener('click', close);
       modalRoot.querySelector('#won-confirm')?.addEventListener('click', () => {
         const fd = new FormData(modalRoot.querySelector('#won-convert-form'));
         const clientId = `cl_${Date.now()}`;
         const projectId = `proj_${Date.now()}`;
-        const budgetZar = Number(fd.get('budgetZar')) || 25000;
-        const retainerZar = Number(fd.get('retainerZar')) || 0;
+        const billingType = String(fd.get('billingType') || 'once_off');
+        const adminOnboardFeeZar = Number(fd.get('adminOnboardFeeZar')) || 0;
+        const softwareSetupFeeZar = Number(fd.get('softwareSetupFeeZar')) || 0;
+        const projectFeeZar = billingType === 'once_off' ? (Number(fd.get('projectFeeZar')) || 0) : 0;
+        const monthlyFeeZar = billingType === 'monthly_retainer' ? (Number(fd.get('monthlyFeeZar')) || 0) : 0;
+
+        const paymentStages = billingType === 'once_off' && projectFeeZar > 0
+          ? [
+              { id: `ps_${Date.now()}_1`, label: 'Stage 1 — Kickoff Deposit (50%)', amountZar: Math.round(projectFeeZar * 0.5), dueDate: todayIso(), status: 'Pending' },
+              { id: `ps_${Date.now()}_2`, label: 'Stage 2 — Mid-Build Milestone (25%)', amountZar: Math.round(projectFeeZar * 0.25), dueDate: '', status: 'Pending' },
+              { id: `ps_${Date.now()}_3`, label: 'Stage 3 — Final Handover (25%)', amountZar: projectFeeZar - Math.round(projectFeeZar * 0.5) - Math.round(projectFeeZar * 0.25), dueDate: '', status: 'Pending' },
+            ]
+          : [];
 
         const newClient = {
           id: clientId,
@@ -120,51 +126,43 @@ export function openWonConversionModal(contact) {
           phone: contact.phone,
           industry: contact.industry,
           since: todayIso(),
-          notes: `Converted from ${contact.platform} pipeline deal.`,
+          notes: '',
         };
 
         const newProject = {
           id: projectId,
           clientId,
-          name: String(fd.get('projectName') || `${contact.company} Build`).trim(),
+          name: String(fd.get('projectName') || `${contact.company} Project`).trim(),
           status: 'Current',
-          summary: String(fd.get('summary') || '').trim(),
+          billingType,
+          adminOnboardFeeZar,
+          softwareSetupFeeZar,
+          projectFeeZar,
+          monthlyFeeZar,
+          billingDay: 1,
+          retainerStatus: 'Active',
+          paymentStages,
+          summary: contact.extractedInfo || '',
           startDate: todayIso(),
           targetEndDate: String(fd.get('targetEndDate') || ''),
-          budgetZar,
           portalEnabled: true,
-          portalMessage: 'Welcome to your Greenway Solutions client status portal! Kickoff sprint is now underway.',
+          portalMessage: 'Welcome to your Greenway Solutions project portal!',
           tasks: [
-            { id: `t_${Date.now()}_1`, title: 'Kickoff onboarding & asset collection', column: 'In Progress', priority: 'High', dueDate: todayIso(), clientVisible: true },
-            { id: `t_${Date.now()}_2`, title: 'Core architecture & first draft milestone', column: 'Backlog', priority: 'High', dueDate: '', clientVisible: true },
-            { id: `t_${Date.now()}_3`, title: 'Client review & launch handover', column: 'Backlog', priority: 'Medium', dueDate: '', clientVisible: true },
+            { id: `t_${Date.now()}_1`, title: 'Client onboarding & kickoff', column: 'In Progress', priority: 'High', dueDate: todayIso(), clientVisible: true },
           ],
           timeEntries: [],
           attachments: [],
         };
 
-        const newRetainers = retainerZar > 0 ? [{
-          id: `ret_${Date.now()}`,
-          clientId,
-          title: String(fd.get('retainerTitle') || 'Monthly Retainer').trim(),
-          monthlyFeeZar: retainerZar,
-          billingDay: 1,
-          status: 'Active',
-          startDate: todayIso(),
-        }] : [];
-
         store.update((s) => ({
           ...s,
-          contacts: s.contacts.map((c) => (c.id === contact.id ? { ...c, dealValueZar: budgetZar } : c)),
           clients: [newClient, ...s.clients],
           projects: [newProject, ...s.projects],
-          retainers: [...newRetainers, ...s.retainers],
           automationLog: [
-            { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Deal Won! Converted ${contact.company} into active Client + Project (${formatZar(budgetZar)}).` },
+            { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Deal Won! Converted ${contact.company} into Client + ${billingType === 'monthly_retainer' ? 'Monthly Retainer' : 'Once-Off Staged Project'}.` },
             ...(s.automationLog || []),
-          ].slice(0, 30),
+          ].slice(0, 40),
         }));
-
         close();
         showToast(`${contact.company} converted to Client & active Project!`);
       });
@@ -176,7 +174,6 @@ function moveContactToStage(contactId, targetStage) {
   const contact = store.state.contacts.find((c) => c.id === contactId);
   if (!contact || contact.stage === targetStage) return;
 
-  // When entering Offer (or Booked Meeting / Won without an offer value yet), prompt founder to set the real ZAR deal value!
   if (isStagePriced(targetStage) && !(Number(contact.dealValueZar) > 0)) {
     openSetOfferValueModal(contact, targetStage, (updated) => {
       if (targetStage === 'Won') openWonConversionModal(updated);
@@ -188,9 +185,9 @@ function moveContactToStage(contactId, targetStage) {
     ...s,
     contacts: s.contacts.map((c) => (c.id === contactId ? { ...c, stage: targetStage } : c)),
     automationLog: [
-      { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Pipeline: ${contact.company} moved ${contact.stage} → ${targetStage}.` },
+      { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Manual Pipeline: ${contact.company} moved ${contact.stage} → ${targetStage}.` },
       ...(s.automationLog || []),
-    ].slice(0, 30),
+    ].slice(0, 40),
   }));
 
   if (targetStage === 'Won') {
@@ -208,15 +205,17 @@ export function renderPipeline() {
   const activeLeadsCount = state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length;
   const bookedCount = state.contacts.filter((c) => c.stage === 'Booked Meeting').length;
   const offerCount = state.contacts.filter((c) => c.stage === 'Offer').length;
+  const unsentIds = new Set(state.messages.filter((m) => m.status === 'unsent').map((m) => m.contactId));
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
-        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Outreach & Messaging Pipeline</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Ordered 1 → 9 sales progression. Deal value (ZAR) is set once a lead enters <strong>Offer</strong> — drag cards or click <strong>Advance →</strong>.</p>
+        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Manual Outreach Pipeline</h2>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Full manual control across stages 1 → 9 (only 4-day silent leads auto-advance with an Unsent draft). Deal value is set at <strong>Offer</strong>.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
-        <select class="select" id="pipe-sort" style="width:170px;padding:6px 10px;font-size:12.5px">
+        <button class="btn btn-sm" id="pipe-check-4day">${icon('clock', 14)} Run 4-Day Check</button>
+        <select class="select" id="pipe-sort" style="width:165px;padding:6px 10px;font-size:12.5px">
           <option value="newest" ${sortBy === 'newest' ? 'selected' : ''}>Sort: Newest Saved</option>
           <option value="heat" ${sortBy === 'heat' ? 'selected' : ''}>Sort: Hot Leads First</option>
           <option value="value" ${sortBy === 'value' ? 'selected' : ''}>Sort: Highest ZAR Value</option>
@@ -232,14 +231,14 @@ export function renderPipeline() {
     <!-- Top KPI Metric Score Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Active Pipeline Leads</span><span class="badge">Stages 1–7</span></div>
+        <div class="kpi-label"><span>Active Pipeline Leads</span><span class="badge">Manual 1–7</span></div>
         <div class="kpi-value">${activeLeadsCount}</div>
-        <div class="kpi-meta">Pre-offer leads don’t inflate ZAR totals</div>
+        <div class="kpi-meta">${state.contacts.length} total leads in CRM</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Priced Offers & Meetings</span><span class="badge badge-sky">${offerCount + bookedCount} priced</span></div>
         <div class="kpi-value">${formatZar(stats.offerStageZar)}</div>
-        <div class="kpi-meta">${offerCount} in Offer · ${bookedCount} Booked Meetings</div>
+        <div class="kpi-meta">${offerCount} Offer · ${bookedCount} Booked Meetings</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Won Deals Value (ZAR)</span><span class="badge badge-brand">${stats.wonCount} won</span></div>
@@ -247,14 +246,14 @@ export function renderPipeline() {
         <div class="kpi-meta">Close / win rate: <strong class="mono">${stats.winRatePct}%</strong></div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Auto-Listener Watch</span><span class="badge badge-brand">Active</span></div>
-        <div class="kpi-value">${stats.listeningCount}</div>
-        <div class="kpi-meta">Auto-advances 1st → 2nd → 3rd Outreach</div>
+        <div class="kpi-label"><span>4-Day Unsent Follow-Ups</span><span class="badge badge-amber">Action</span></div>
+        <div class="kpi-value">${stats.unsentCount}</div>
+        <div class="kpi-meta">Ready to copy & mark Sent</div>
       </div>
     </div>
 
-    <!-- Numbered 1→9 Stage Order Quick-Jump Stepper -->
-    <div class="stage-stepper" aria-label="Pipeline stage order jump bar">
+    <!-- Ordered 1→9 Stage Jump Stepper -->
+    <div class="stage-stepper">
       ${PIPELINE_STAGES.map((stage, idx) => {
         const count = state.contacts.filter((c) => c.stage === stage).length;
         return `
@@ -267,7 +266,16 @@ export function renderPipeline() {
       }).join('')}
     </div>
 
-    ${view === 'kanban' ? `
+    ${!state.contacts.length ? `
+      <div class="card" style="text-align:center;padding:42px 20px">
+        <h3 style="margin:0 0 6px;font-size:17px">Your Pipeline Is Clean & Ready</h3>
+        <p class="text-muted text-sm" style="margin:0 auto 16px;max-width:430px">Add contacts manually or import TikTok/Facebook business profile screenshots via Lead Sorter Agent to begin.</p>
+        <div class="flex justify-center gap-2" style="justify-content:center">
+          <button class="btn btn-primary" data-go="contacts">${icon('plus')} Add First Lead</button>
+          <button class="btn" data-go="lead-sorter">${icon('sparkles')} Lead Sorter Agent</button>
+        </div>
+      </div>
+    ` : view === 'kanban' ? `
       <div class="kanban-board" id="pipeline-kanban">
         ${PIPELINE_STAGES.map((stage, stageIdx) => {
           const cards = sortStageCards(state.contacts.filter((c) => c.stage === stage), sortBy);
@@ -289,35 +297,39 @@ export function renderPipeline() {
                 </div>
               </div>
               <div class="kanban-col-body" data-drop-stage="${esc(stage)}">
-                ${cards.map((c) => `
-                  <div class="kanban-card" draggable="true" data-drag-contact="${esc(c.id)}">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="font-semibold text-sm truncate">${esc(c.company)}</span>
-                      <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}" style="font-size:10px">${esc(c.heatScore || 'Warm')}</span>
-                    </div>
-                    <div class="text-xs text-muted" style="margin-top:3px">${esc(c.name)} · ${esc(c.industry)}</div>
+                ${cards.map((c) => {
+                  const hasUnsent = unsentIds.has(c.id);
+                  const dSince = c.lastOutboundAt && (!c.lastInboundAt || c.lastInboundAt < c.lastOutboundAt) ? daysSince(c.lastOutboundAt) : null;
+                  return `
+                    <div class="kanban-card" draggable="true" data-drag-contact="${esc(c.id)}">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="font-semibold text-sm truncate">${esc(c.company)}</span>
+                        ${hasUnsent ? `<span class="badge badge-amber" style="font-size:10px">UNSENT</span>` : `<span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}" style="font-size:10px">${esc(c.heatScore || 'Warm')}</span>`}
+                      </div>
+                      <div class="text-xs text-muted" style="margin-top:3px">${esc(c.name)} · ${esc(c.industry)}</div>
 
-                    <div class="flex items-center justify-between mt-3" style="margin-top:9px">
-                      ${priced || c.dealValueZar > 0 ? `
-                        <button class="btn btn-xs" data-edit-offer="${esc(c.id)}" title="Click to edit ZAR Offer Value">
-                          <span class="mono font-bold" style="color:var(--sage)">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : 'Set R Offer'}</span> ✎
-                        </button>
-                      ` : `
-                        <span class="text-xs text-muted">Value TBD (Offer stage)</span>
-                      `}
-                      <span class="text-xs text-muted">${esc(c.platform)} · ${formatCompact(c.followers)}</span>
-                    </div>
+                      <div class="flex items-center justify-between mt-3" style="margin-top:9px">
+                        ${priced || c.dealValueZar > 0 ? `
+                          <button class="btn btn-xs" data-edit-offer="${esc(c.id)}">
+                            <span class="mono font-bold" style="color:var(--sage)">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : 'Set R Offer'}</span> ✎
+                          </button>
+                        ` : `
+                          <span class="text-xs text-muted">${dSince !== null ? `${dSince}d silent` : 'Value TBD (Offer)'}</span>
+                        `}
+                        <span class="text-xs text-muted">${esc(c.platform)}${c.followers ? ` · ${formatCompact(c.followers)}` : ''}</span>
+                      </div>
 
-                    <div class="flex items-center justify-between gap-2 mt-3" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
-                      <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">3 Replies</button>
-                      ${nextStage ? `
-                        <button class="btn btn-xs btn-primary" data-advance-id="${esc(c.id)}" data-advance-to="${esc(nextStage)}" title="Move to ${esc(nextStage)}">
-                          ${nextStage === 'Offer' ? 'Make Offer →' : `${esc(nextStage.split(' ')[0])} →`}
-                        </button>
-                      ` : `<span class="text-xs text-muted">${c.outboundCount || 0} out</span>`}
+                      <div class="flex items-center justify-between gap-2 mt-3" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
+                        <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">${hasUnsent ? 'Send Draft' : 'Outreach'}</button>
+                        ${nextStage ? `
+                          <button class="btn btn-xs btn-primary" data-advance-id="${esc(c.id)}" data-advance-to="${esc(nextStage)}">
+                            ${nextStage === 'Offer' ? 'Make Offer →' : `${esc(nextStage.split(' ')[0])} →`}
+                          </button>
+                        ` : `<span class="text-xs text-muted">${c.outboundCount || 0} sent</span>`}
+                      </div>
                     </div>
-                  </div>
-                `).join('') || `<div class="text-xs text-muted" style="text-align:center;padding:18px 6px;border:1px dashed var(--border);border-radius:8px">Drop lead here</div>`}
+                  `;
+                }).join('') || `<div class="text-xs text-muted" style="text-align:center;padding:18px 6px;border:1px dashed var(--border);border-radius:8px">Drop lead here</div>`}
               </div>
             </div>
           `;
@@ -331,9 +343,9 @@ export function renderPipeline() {
               <th>#</th>
               <th>Company & Contact</th>
               <th>Platform</th>
-              <th>Outbounds</th>
-              <th>Stage (Ordered 1→9)</th>
-              <th>Offer Deal Value (ZAR)</th>
+              <th>Sent Msgs</th>
+              <th>Manual Stage (1→9)</th>
+              <th>Offer Value (ZAR)</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -345,7 +357,7 @@ export function renderPipeline() {
                 <tr>
                   <td class="mono text-xs text-muted">${stageNum}</td>
                   <td>
-                    <div class="font-semibold">${esc(c.company)}</div>
+                    <div class="font-semibold">${esc(c.company)} ${unsentIds.has(c.id) ? '<span class="badge badge-amber" style="font-size:10px">UNSENT</span>' : ''}</div>
                     <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
                   </td>
                   <td><span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span></td>
@@ -362,9 +374,7 @@ export function renderPipeline() {
                       </button>
                     ` : `<span class="text-xs text-muted">TBD until Offer</span>`}
                   </td>
-                  <td>
-                    <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Open Inbox</button>
-                  </td>
+                  <td><button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Outreach Desk</button></td>
                 </tr>
               `;
             }).join('')}
@@ -376,6 +386,20 @@ export function renderPipeline() {
 }
 
 export function bindPipeline(root) {
+  root.querySelectorAll('[data-go]').forEach((btn) => {
+    btn.addEventListener('click', () => store.navigate(btn.getAttribute('data-go')));
+  });
+
+  root.querySelector('#pipe-check-4day')?.addEventListener('click', () => {
+    const res = runFourDayFollowUpCheck(store.state);
+    if (res.movedCount > 0) {
+      store.update(res.state);
+      showToast(`${res.movedCount} silent lead(s) moved & UNSENT follow-ups prepared!`);
+    } else {
+      showToast('No leads have exceeded 4 days without a reply.');
+    }
+  });
+
   root.querySelectorAll('[data-pipe-view]').forEach((btn) => {
     btn.addEventListener('click', () => store.setUi({ pipelineView: btn.getAttribute('data-pipe-view') }));
   });
@@ -386,10 +410,8 @@ export function bindPipeline(root) {
 
   root.querySelectorAll('[data-jump-stage]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const stage = btn.getAttribute('data-jump-stage');
-      const idx = PIPELINE_STAGES.indexOf(stage);
-      const col = root.querySelector(`#col-stage-${idx}`);
-      if (col) col.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      const idx = PIPELINE_STAGES.indexOf(btn.getAttribute('data-jump-stage'));
+      root.querySelector(`#col-stage-${idx}`)?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     });
   });
 

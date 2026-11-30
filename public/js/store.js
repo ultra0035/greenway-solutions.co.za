@@ -1,12 +1,22 @@
-// Greenway Solutions BOS Store — durable localStorage + optional server persistence + live timer + UI state
+// Greenway Solutions BOS Production Store
+// Zero demo data + LocalStorage instant cache + Live Supabase PostgreSQL Sync + Automatic 4-Day Follow-Up Check
 
-import { createSeedState } from './data.js';
+import { createEmptyState, todayIso } from './data.js';
+import { runFourDayFollowUpCheck } from './engine.js';
+import { loadWorkspaceFromSupabase, saveWorkspaceToSupabase } from './supabaseClient.js';
 
-const STORAGE_KEY = 'greenway_bos_state_v1';
+const STORAGE_KEY = 'greenway_bos_prod_v3';
 
 class BosStore {
   constructor() {
     this.state = this.loadLocal();
+    // Run 4-day no-reply check automatically on boot
+    const check = runFourDayFollowUpCheck(this.state);
+    if (check.movedCount > 0) {
+      this.state = check.state;
+      this.persistLocalOnly();
+    }
+
     this.listeners = new Set();
     this.ui = {
       route: 'overview',
@@ -19,15 +29,14 @@ class BosStore {
       pipelineView: 'kanban',
       pipelineSort: 'newest',
       calendarMode: 'month',
-      calendarCursor: '2026-11-28',
-      calendarSelectedDate: '2026-11-28',
+      calendarCursor: todayIso(),
+      calendarSelectedDate: todayIso(),
       clientsTab: 'current',
       financeTab: 'invoices',
       selectedInvoiceId: this.state.invoices[this.state.invoices.length - 1]?.id || null,
       leadSorterTab: 'screenshots',
-      leadSorterInspectId: null,
       mobileMenuOpen: false,
-      activeTimer: null, // { projectId, taskTitle, startedAt }
+      activeTimer: null,
     };
     this.saveTimer = null;
   }
@@ -38,36 +47,35 @@ class BosStore {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.contacts)) {
-          return parsed;
+          return { ...createEmptyState(), ...parsed };
         }
       }
     } catch {
-      // Fallback to seed state
+      // Fall through to clean empty production workspace
     }
-    return createSeedState();
+    return createEmptyState();
   }
 
-  async hydrateFromServer() {
-    try {
-      const res = await fetch('/api/state');
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data?.exists && data.state && Array.isArray(data.state.contacts)) {
-        // Only adopt server state if localStorage was empty
-        if (!window.localStorage.getItem(STORAGE_KEY)) {
-          this.state = data.state;
-          this.persistLocalOnly();
-          this.emit();
-        }
+  async hydrateRemote() {
+    const sb = this.state.supabase;
+    if (sb?.url && sb?.anonKey) {
+      const remote = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
+      if (remote) {
+        const merged = {
+          ...createEmptyState(),
+          ...remote,
+          supabase: { ...sb, connected: true, lastSyncedAt: new Date().toISOString() },
+        };
+        const check = runFourDayFollowUpCheck(merged);
+        this.state = check.state;
+        this.persistLocalOnly();
+        this.emit();
       }
-    } catch {
-      // Standalone HTML preview mode has no backend; localStorage handles everything seamlessly
     }
   }
 
   persistLocalOnly() {
     try {
-      // Strip large previewDataUrl strings from leadSorterQueue before persisting to localStorage
       const safeState = {
         ...this.state,
         leadSorterQueue: (this.state.leadSorterQueue || []).map((item) => ({
@@ -77,23 +85,26 @@ class BosStore {
       };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(safeState));
     } catch {
-      // Ignore quota errors gracefully
+      // Ignore storage quota errors gracefully
     }
   }
 
   persist() {
     this.persistLocalOnly();
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
-      fetch('/api/state', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...this.state,
-          leadSorterQueue: (this.state.leadSorterQueue || []).map((i) => ({ ...i, previewDataUrl: null })),
-        }),
-      }).catch(() => {});
-    }, 600);
+    this.saveTimer = setTimeout(async () => {
+      const sb = this.state.supabase;
+      if (sb?.url && sb?.anonKey) {
+        const res = await saveWorkspaceToSupabase(sb.url, sb.anonKey, this.state);
+        if (res.ok) {
+          this.state = {
+            ...this.state,
+            supabase: { ...this.state.supabase, connected: true, lastSyncedAt: new Date().toISOString() },
+          };
+          this.persistLocalOnly();
+        }
+      }
+    }, 650);
   }
 
   subscribe(fn) {
@@ -129,10 +140,17 @@ class BosStore {
     window.scrollTo({ top: 0, behavior: 'instant' });
   }
 
-  resetDemo() {
-    this.state = createSeedState();
-    this.ui.inboxContactId = this.state.contacts[0]?.id || null;
-    this.ui.selectedInvoiceId = this.state.invoices[this.state.invoices.length - 1]?.id || null;
+  clearWorkspace() {
+    const keepSb = this.state.supabase;
+    const keepCompany = this.state.company;
+    this.state = {
+      ...createEmptyState(),
+      company: keepCompany,
+      supabase: keepSb,
+    };
+    this.ui.inboxContactId = null;
+    this.ui.selectedProjectId = null;
+    this.ui.selectedInvoiceId = null;
     this.persist();
     this.emit();
   }

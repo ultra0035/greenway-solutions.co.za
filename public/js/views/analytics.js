@@ -31,14 +31,14 @@ export function renderAnalytics() {
         <div class="kpi-meta">${a.wonCount} won · Open value <span class="mono">${formatZar(a.activePipelineZar)}</span></div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>WhatsApp Response Rate</span><span class="badge badge-brand">Listener</span></div>
+        <div class="kpi-label"><span>WhatsApp Response Rate</span><span class="badge badge-brand">Manual Log</span></div>
         <div class="kpi-value">${a.channelStats[0]?.responseRatePct || 0}%</div>
-        <div class="kpi-meta">${a.channelStats[0]?.outboundMessages || 0} out · ${a.channelStats[0]?.inboundMessages || 0} replies</div>
+        <div class="kpi-meta">${a.channelStats[0]?.outboundMessages || 0} sent · ${a.channelStats[0]?.inboundMessages || 0} replies</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Hostking Email Response</span><span class="badge">IMAP</span></div>
+        <div class="kpi-label"><span>Email Response Rate</span><span class="badge">Manual Log</span></div>
         <div class="kpi-value">${a.channelStats[1]?.responseRatePct || 0}%</div>
-        <div class="kpi-meta">${a.channelStats[1]?.outboundMessages || 0} out · ${a.channelStats[1]?.inboundMessages || 0} replies</div>
+        <div class="kpi-meta">${a.channelStats[1]?.outboundMessages || 0} sent · ${a.channelStats[1]?.inboundMessages || 0} replies</div>
       </div>
     </div>
 

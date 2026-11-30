@@ -1,6 +1,6 @@
-// Founder Command Overview — KPIs, Action Queue, Listener Activity, Mini 9-Stage Funnel
+// Founder Command Overview — Clean Production Pulse (Zero Demo Data, Zero External Messaging APIs)
 
-import { esc, formatZar, formatDate, formatTimeShort, stageBadgeClass, SA_VAT_THRESHOLD_ZAR } from '../data.js';
+import { esc, formatZar, formatDate, formatTimeShort, stageBadgeClass } from '../data.js';
 import { computeAnalytics } from '../engine.js';
 import { icon } from '../icons.js';
 import { store } from '../store.js';
@@ -8,38 +8,38 @@ import { store } from '../store.js';
 export function renderOverview() {
   const { state } = store;
   const stats = computeAnalytics(state);
-  const unreadContacts = state.contacts.filter((c) => (c.unreadCount || 0) > 0);
+  const unsentMsgs = state.messages.filter((m) => m.status === 'unsent');
   const upcomingMeetings = [...state.meetings]
     .filter((m) => m.status === 'Scheduled')
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
     .slice(0, 4);
-
   const currentProjects = state.projects.filter((p) => p.status === 'Current');
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Founder Command Center</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Bringing ideas to life. Everything listening, sorted, and ready.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Bringing ideas to life. Manual outreach, 4-day follow-ups, structured ZAR projects & Supabase sync.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Drop Screenshots to Lead Sorter</button>
-        <button class="btn" data-go="inbox">${icon('inbox')} Open Listener Inbox ${stats.unreadTotal ? `<span class="badge badge-brand">${stats.unreadTotal}</span>` : ''}</button>
+        <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Lead Sorter</button>
+        <button class="btn" data-go="inbox">${icon('inbox')} Outreach Desk ${stats.unsentCount ? `<span class="badge badge-amber">${stats.unsentCount} unsent</span>` : ''}</button>
+        <button class="btn" data-go="clients">${icon('briefcase')} New Project</button>
         <button class="btn" data-go="finance" data-tab="maker">${icon('receipt')} New ZAR Invoice</button>
       </div>
     </div>
 
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Active Pipeline</span><span class="badge badge-sky">${state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length} open</span></div>
-        <div class="kpi-value">${formatZar(stats.activePipelineZar)}</div>
-        <div class="kpi-meta">Win rate <span class="mono font-semibold">${stats.winRatePct}%</span> · ${stats.wonCount} won deals</div>
+        <div class="kpi-label"><span>Priced Offers & Meetings</span><span class="badge badge-sky">${state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length} open</span></div>
+        <div class="kpi-value">${formatZar(stats.offerStageZar)}</div>
+        <div class="kpi-meta">Win rate <span class="mono font-semibold">${stats.winRatePct}%</span> · ${stats.wonCount} won</div>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-label"><span>Monthly Retainers (MRR)</span><span class="badge badge-brand">${state.retainers.filter((r) => r.status === 'Active').length} active</span></div>
+        <div class="kpi-label"><span>Monthly Retainers (MRR)</span><span class="badge badge-brand">${stats.activeRetainerCount} active</span></div>
         <div class="kpi-value">${formatZar(stats.mrrZar)}<span class="text-muted text-xs" style="font-weight:500">/mo</span></div>
-        <div class="kpi-meta">${currentProjects.length} active client projects in flight</div>
+        <div class="kpi-meta">${currentProjects.length} active client project(s)</div>
       </div>
 
       <div class="kpi-card">
@@ -50,9 +50,9 @@ export function renderOverview() {
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-label"><span>Read-Only Listener</span><span class="badge badge-brand">${stats.listeningCount} watched</span></div>
-        <div class="kpi-value">${stats.unreadTotal} <span class="text-muted" style="font-size:14px;font-weight:500">replies waiting</span></div>
-        <div class="kpi-meta">WhatsApp API + Hostking Email · Zero auto-send</div>
+        <div class="kpi-label"><span>4-Day Unsent Follow-Ups</span><span class="badge badge-amber">Queue</span></div>
+        <div class="kpi-value">${stats.unsentCount}</div>
+        <div class="kpi-meta">Prepared after 4 days of no reply</div>
       </div>
     </div>
 
@@ -60,15 +60,16 @@ export function renderOverview() {
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Action Queue — Replies Ready to Copy & Send</h3>
-            <p class="card-subtitle">Listener detected inbound replies. Open any lead to copy one of 3 prepared replies to your phone.</p>
+            <h3 class="card-title">Action Queue — Unsent 4-Day Follow-Ups</h3>
+            <p class="card-subtitle">Leads auto-moved after 4 days of silence. Copy, send manually, and click Mark as Sent.</p>
           </div>
-          <button class="btn btn-sm" data-go="inbox">View All</button>
+          <button class="btn btn-sm" data-go="inbox">Open Outreach Desk</button>
         </div>
-        ${unreadContacts.length ? `
+        ${unsentMsgs.length ? `
           <div class="flex-col gap-2">
-            ${unreadContacts.map((c) => {
-              const lastMsg = [...state.messages].reverse().find((m) => m.contactId === c.id);
+            ${unsentMsgs.map((m) => {
+              const c = state.contacts.find((x) => x.id === m.contactId);
+              if (!c) return '';
               return `
                 <div class="flex items-center justify-between gap-3" style="padding:11px 12px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border)">
                   <div style="min-width:0;flex:1">
@@ -76,16 +77,22 @@ export function renderOverview() {
                       <span class="font-semibold">${esc(c.company)}</span>
                       <span class="text-muted text-xs">${esc(c.name)}</span>
                       <span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span>
-                      <span class="badge badge-brand">${c.unreadCount} new</span>
+                      <span class="badge badge-amber">UNSENT</span>
                     </div>
-                    <div class="text-secondary text-sm truncate mt-2">${lastMsg ? esc(lastMsg.body) : 'Ready for 3 prepared replies'}</div>
+                    <div class="text-secondary text-sm truncate mt-2">${esc(m.body)}</div>
                   </div>
-                  <button class="btn btn-primary btn-sm" data-open-inbox="${esc(c.id)}">3 Replies →</button>
+                  <button class="btn btn-primary btn-sm" data-open-inbox="${esc(c.id)}" data-open-ch="${esc(m.channel)}">Send & Mark Sent →</button>
                 </div>
               `;
             }).join('')}
           </div>
-        ` : `<div class="text-muted text-sm" style="padding:18px 0">Inbox zero — all detected replies have been reviewed.</div>`}
+        ` : `
+          <div class="text-muted text-sm" style="padding:18px 0">
+            ${state.contacts.length
+              ? 'All caught up — no unsent 4-day follow-ups pending right now.'
+              : 'Welcome to your clean production BOS! Start by adding leads in <strong>Contacts</strong> or <strong>Lead Sorter</strong>, or connect your <strong>Supabase</strong> database in Settings.'}
+          </div>
+        `}
       </div>
 
       <div class="card">
@@ -111,7 +118,7 @@ export function renderOverview() {
               `;
             }).join('')}
           </div>
-        ` : `<div class="text-muted text-sm">No meetings scheduled yet.</div>`}
+        ` : `<div class="text-muted text-sm" style="padding:16px 0">No meetings scheduled yet.</div>`}
       </div>
     </div>
 
@@ -120,7 +127,7 @@ export function renderOverview() {
         <div class="card-header">
           <div>
             <h3 class="card-title">9-Stage Sales Pipeline Snapshot</h3>
-            <p class="card-subtitle">Full outreach funnel from 1st Outreach to Won</p>
+            <p class="card-subtitle">Manual outreach progression (ZAR values entered at Offer stage)</p>
           </div>
           <button class="btn btn-sm" data-go="pipeline">Open Kanban</button>
         </div>
@@ -142,10 +149,10 @@ export function renderOverview() {
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Live Listener & In-App Automation Feed</h3>
-            <p class="card-subtitle">Every auto-detected WhatsApp & Hostking Email transition</p>
+            <h3 class="card-title">Recent Activity & Follow-Up Log</h3>
+            <p class="card-subtitle">Manual sends, customer replies & 4-day follow-up transitions</p>
           </div>
-          <span class="badge badge-brand">${icon('radio', 12)} Read-Only</span>
+          <span class="badge ${state.supabase?.connected ? 'badge-brand' : ''}">${state.supabase?.connected ? 'Supabase Live' : 'Local Ready'}</span>
         </div>
         <div class="flex-col gap-2">
           ${(state.automationLog || []).slice(0, 6).map((log) => `
@@ -153,10 +160,10 @@ export function renderOverview() {
               <div class="text-sm">${esc(log.text)}</div>
               <div class="mono text-xs text-muted" style="flex-shrink:0">${formatTimeShort(log.timestamp)}</div>
             </div>
-          `).join('')}
+          `).join('') || `<div class="text-muted text-sm" style="padding:16px 0">Activity will appear here as you log outreach, replies, and invoices.</div>`}
         </div>
-        <div class="flex items-center justify-between mt-3 pt-2" style="border-top:1px solid var(--border);padding-top:10px">
-          <span class="text-xs text-muted">Outstanding: <strong class="mono">${formatZar(stats.pendingZar)}</strong> · Overdue: <strong class="mono" style="color:var(--red)">${formatZar(stats.overdueZar)}</strong></span>
+        <div class="flex items-center justify-between mt-3" style="border-top:1px solid var(--border);padding-top:10px">
+          <span class="text-xs text-muted">Pending: <strong class="mono">${formatZar(stats.pendingZar)}</strong> · Overdue: <strong class="mono" style="color:var(--red)">${formatZar(stats.overdueZar)}</strong></span>
           <button class="btn btn-xs" data-go="analytics">Full Analytics →</button>
         </div>
       </div>
@@ -169,20 +176,17 @@ export function bindOverview(root) {
     btn.addEventListener('click', () => {
       const target = btn.getAttribute('data-go');
       const tab = btn.getAttribute('data-tab');
-      if (target === 'finance' && tab) {
-        store.navigate('finance', { financeTab: tab });
-      } else {
-        store.navigate(target);
-      }
+      if (target === 'finance' && tab) store.navigate('finance', { financeTab: tab });
+      else store.navigate(target);
     });
   });
 
   root.querySelectorAll('[data-open-inbox]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const contactId = btn.getAttribute('data-open-inbox');
-      const c = store.state.contacts.find((x) => x.id === contactId);
-      const targetChannel = c && (c.unreadEmail || 0) > 0 && !(c.unreadWhatsapp > 0) ? 'email' : 'whatsapp';
-      store.navigate('inbox', { inboxContactId: contactId, inboxChannel: targetChannel });
+      store.navigate('inbox', {
+        inboxContactId: btn.getAttribute('data-open-inbox'),
+        inboxChannel: btn.getAttribute('data-open-ch') || 'whatsapp',
+      });
     });
   });
 }

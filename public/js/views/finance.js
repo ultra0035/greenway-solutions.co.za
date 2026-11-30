@@ -1,21 +1,20 @@
-// Finance Hub — Monthly Retainers, Income/Payments Tracker & Branded ZAR Non-VAT Invoice Maker
-// Strictly ZAR (R), Zero Tax / Non-VAT Registered Vendor (under R1,000,000 SA threshold)
+// Finance Hub — Monthly Retainers (Synced Directly From Monthly Retainer Projects), Payments & ZAR Non-VAT Invoice Maker
 
-import { esc, formatZar, formatDate, todayIso } from '../data.js';
+import { esc, formatZar, formatDate, calculateProjectCommercials, todayIso } from '../data.js';
 import { calculateInvoiceTotalZar, computeAnalytics } from '../engine.js';
 import { GREENWAY_LOGO_SVG, icon } from '../icons.js';
-import { store, openModal, showToast } from '../store.js';
+import { store, showToast } from '../store.js';
 
 function nextInvoiceNumber() {
   const prefix = store.state.company.invoicePrefix || 'GW-2026-';
-  const count = (store.state.invoices || []).length + 1;
-  return `${prefix}${String(count).padStart(3, '0')}`;
+  return `${prefix}${String((store.state.invoices || []).length + 1).padStart(3, '0')}`;
 }
 
 export function renderFinance() {
   const { state, ui } = store;
   const tab = ui.financeTab || 'invoices';
   const stats = computeAnalytics(state);
+  const retainerProjects = state.projects.filter((p) => p.billingType === 'monthly_retainer');
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4 no-print">
@@ -26,7 +25,7 @@ export function renderFinance() {
       <div class="tabs">
         <button class="tab-btn ${tab === 'invoices' ? 'active' : ''}" data-fin-tab="invoices">Invoices & Payments (${state.invoices.length})</button>
         <button class="tab-btn ${tab === 'maker' ? 'active' : ''}" data-fin-tab="maker">Invoice Maker & PDF</button>
-        <button class="tab-btn ${tab === 'retainers' ? 'active' : ''}" data-fin-tab="retainers">Monthly Retainers (${state.retainers.length})</button>
+        <button class="tab-btn ${tab === 'retainers' ? 'active' : ''}" data-fin-tab="retainers">Monthly Retainers (${retainerProjects.length})</button>
       </div>
     </div>
 
@@ -44,7 +43,7 @@ export function renderFinance() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Overdue Balance</span><span class="badge badge-red">Action</span></div>
         <div class="kpi-value" style="color:${stats.overdueZar ? 'var(--red)' : 'inherit'}">${formatZar(stats.overdueZar)}</div>
-        <div class="kpi-meta">Follow up via WhatsApp/Email</div>
+        <div class="kpi-meta">Follow up with client</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Monthly Retainers (MRR)</span><span class="badge badge-sky">Recurring</span></div>
@@ -53,7 +52,7 @@ export function renderFinance() {
       </div>
     </div>
 
-    ${tab === 'invoices' ? renderInvoicesList() : tab === 'maker' ? renderInvoiceMaker() : renderRetainersTab()}
+    ${tab === 'invoices' ? renderInvoicesList() : tab === 'maker' ? renderInvoiceMaker() : renderRetainersTab(retainerProjects)}
   `;
 }
 
@@ -70,50 +69,51 @@ function renderInvoicesList() {
         </div>
         <button class="btn btn-primary btn-sm" id="fin-create-inv">${icon('plus')} Create New Invoice</button>
       </div>
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Invoice #</th>
-              <th>Client</th>
-              <th>Description</th>
-              <th>Issued</th>
-              <th>Due Date</th>
-              <th>Total (ZAR · No Tax)</th>
-              <th>Status</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${sorted.map((inv) => {
-              const client = clients.find((c) => c.id === inv.clientId);
-              const total = calculateInvoiceTotalZar(inv);
-              return `
-                <tr>
-                  <td class="mono font-bold">${esc(inv.invoiceNumber)}</td>
-                  <td>
-                    <div class="font-semibold">${esc(client?.company || 'Client')}</div>
-                    <div class="text-xs text-muted">${esc(client?.name || '')}</div>
-                  </td>
-                  <td class="text-xs text-secondary" style="max-width:260px">${esc(inv.items?.[0]?.description || 'Services')}</td>
-                  <td class="mono text-xs">${formatDate(inv.issueDate)}</td>
-                  <td class="mono text-xs">${formatDate(inv.dueDate)}</td>
-                  <td class="mono font-bold">${formatZar(total)}</td>
-                  <td>
-                    <span class="badge ${inv.status === 'Paid' ? 'badge-brand' : inv.status === 'Overdue' ? 'badge-red' : inv.status === 'Sent' ? 'badge-amber' : ''}">${esc(inv.status)}</span>
-                  </td>
-                  <td>
-                    <div class="flex gap-2">
-                      ${inv.status !== 'Paid' ? `<button class="btn btn-xs btn-primary" data-mark-paid="${esc(inv.id)}">Mark Paid</button>` : ''}
-                      <button class="btn btn-xs" data-edit-inv="${esc(inv.id)}">Preview / PDF</button>
-                    </div>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
+      ${sorted.length ? `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Invoice #</th>
+                <th>Client</th>
+                <th>Description</th>
+                <th>Issued</th>
+                <th>Due Date</th>
+                <th>Total (ZAR · No Tax)</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map((inv) => {
+                const client = clients.find((c) => c.id === inv.clientId);
+                const total = calculateInvoiceTotalZar(inv);
+                return `
+                  <tr>
+                    <td class="mono font-bold">${esc(inv.invoiceNumber)}</td>
+                    <td><div class="font-semibold">${esc(client?.company || 'Client')}</div><div class="text-xs text-muted">${esc(client?.name || '')}</div></td>
+                    <td class="text-xs text-secondary" style="max-width:260px">${esc(inv.items?.[0]?.description || 'Services')}</td>
+                    <td class="mono text-xs">${formatDate(inv.issueDate)}</td>
+                    <td class="mono text-xs">${formatDate(inv.dueDate)}</td>
+                    <td class="mono font-bold">${formatZar(total)}</td>
+                    <td><span class="badge ${inv.status === 'Paid' ? 'badge-brand' : inv.status === 'Overdue' ? 'badge-red' : inv.status === 'Sent' ? 'badge-amber' : ''}">${esc(inv.status)}</span></td>
+                    <td>
+                      <div class="flex gap-2">
+                        ${inv.status !== 'Paid' ? `<button class="btn btn-xs btn-primary" data-mark-paid="${esc(inv.id)}">Mark Paid</button>` : ''}
+                        <button class="btn btn-xs" data-edit-inv="${esc(inv.id)}">Preview / PDF</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : `
+        <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
+          No invoices created yet. Create a client first, or generate an invoice straight from a project payment stage or monthly retainer.
+        </div>
+      `}
     </div>
   `;
 }
@@ -125,20 +125,21 @@ function renderInvoiceMaker() {
     : invoices[invoices.length - 1]?.id;
   const inv = invoices.find((i) => i.id === activeId);
   if (!inv) {
-    return `<div class="card"><button class="btn btn-primary" id="fin-create-inv">Create First ZAR Invoice</button></div>`;
+    return `
+      <div class="card" style="text-align:center;padding:38px 20px">
+        <div class="text-muted text-sm mb-3">${clients.length ? 'No invoices drafted yet.' : 'Add a client in Clients & Projects first, then draft your ZAR Non-VAT invoice.'}</div>
+        <button class="btn btn-primary" id="${clients.length ? 'fin-create-inv' : 'fin-go-clients'}">${clients.length ? 'Create First ZAR Invoice' : 'Go to Clients & Projects →'}</button>
+      </div>
+    `;
   }
   const client = clients.find((c) => c.id === inv.clientId) || clients[0];
   const totalZar = calculateInvoiceTotalZar(inv);
 
   return `
     <div class="grid-main-side" style="align-items:start">
-      <!-- Editor Panel (Hidden on Print) -->
       <div class="card no-print">
         <div class="card-header">
-          <div>
-            <h3 class="card-title">ZAR Invoice Editor</h3>
-            <p class="card-subtitle">Non-VAT Vendor · Live updates print-ready A4 preview</p>
-          </div>
+          <div><h3 class="card-title">ZAR Invoice Editor</h3><p class="card-subtitle">Non-VAT Vendor · Live print-ready A4 preview</p></div>
           <div class="flex gap-2">
             <select class="select" id="inv-switcher" style="width:150px;padding:5px 8px;font-size:12px">
               ${invoices.map((x) => `<option value="${esc(x.id)}" ${x.id === inv.id ? 'selected' : ''}>${esc(x.invoiceNumber)}</option>`).join('')}
@@ -172,15 +173,15 @@ function renderInvoiceMaker() {
           ${(inv.items || []).map((item, idx) => `
             <div class="flex gap-2 items-center" style="padding:8px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border)">
               <input class="input" data-item-desc="${idx}" value="${esc(item.description)}" placeholder="Service description" style="flex:1" />
-              <input class="input mono" type="number" data-item-qty="${idx}" value="${item.quantity}" style="width:64px" title="Qty" />
-              <input class="input mono" type="number" data-item-price="${idx}" value="${item.unitPriceZar}" style="width:110px" title="Unit Price ZAR" />
+              <input class="input mono" type="number" data-item-qty="${idx}" value="${item.quantity}" style="width:64px" />
+              <input class="input mono" type="number" data-item-price="${idx}" value="${item.unitPriceZar}" style="width:110px" />
               <button class="btn btn-xs btn-ghost" data-del-item="${idx}">✕</button>
             </div>
           `).join('')}
         </div>
 
         <div class="field mb-4">
-          <label>Invoice Notes / Payment Reference Instructions</label>
+          <label>Invoice Notes</label>
           <textarea class="textarea" id="inv-notes">${esc(inv.notes || '')}</textarea>
         </div>
 
@@ -190,24 +191,23 @@ function renderInvoiceMaker() {
         </div>
       </div>
 
-      <!-- Live Printable A4 Greenway Solutions Invoice Sheet -->
       <div class="invoice-sheet" id="printable-invoice">
         <div class="flex justify-between items-start gap-4" style="border-bottom:2px solid #0f1f18;padding-bottom:18px">
           <div>
             <div class="flex items-center gap-2">
               <div style="width:32px;height:32px;border-radius:8px;background:#0f1f18;display:grid;place-items:center">${GREENWAY_LOGO_SVG}</div>
               <div>
-                <div style="font-size:18px;font-weight:800;letter-spacing:-0.02em;color:#0f1f18">${esc(company.name)}</div>
+                <div style="font-size:18px;font-weight:800;color:#0f1f18">${esc(company.name)}</div>
                 <div style="font-size:11px;color:#4b6156">${esc(company.tagline)}</div>
               </div>
             </div>
             <div style="font-size:11.5px;color:#4b6156;margin-top:10px;line-height:1.5">
               ${esc(company.address)}<br />
-              ${esc(company.email)} · ${esc(company.phone)}
+              ${esc(company.email)} ${company.phone ? `· ${esc(company.phone)}` : ''}
             </div>
           </div>
           <div style="text-align:right">
-            <div style="font-size:24px;font-weight:800;letter-spacing:-0.03em;color:#059669">INVOICE</div>
+            <div style="font-size:24px;font-weight:800;color:#059669">INVOICE</div>
             <div class="mono" style="font-size:13px;font-weight:700;margin-top:4px">${esc(inv.invoiceNumber)}</div>
             <div style="font-size:11.5px;color:#4b6156;margin-top:6px">
               Issued: <strong class="mono">${formatDate(inv.issueDate)}</strong><br />
@@ -223,7 +223,7 @@ function renderInvoiceMaker() {
             <div style="font-size:12px;color:#4b6156">${esc(client?.name || '')}<br />${esc(client?.email || '')}<br />${esc(client?.phone || '')}</div>
           </div>
           <div style="text-align:right">
-            <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.08em;color:#4b6156;font-weight:700">Payment Status</div>
+            <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.08em;color:#4b6156;font-weight:700">Status</div>
             <div style="margin-top:6px;display:inline-block;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:${inv.status === 'Paid' ? '#d1fae5' : '#fef3c7'};color:${inv.status === 'Paid' ? '#065f46' : '#92400e'}">
               ${esc(inv.status.toUpperCase())}
             </div>
@@ -254,25 +254,18 @@ function renderInvoiceMaker() {
         <div class="flex justify-between items-start gap-4" style="margin-top:22px">
           <div style="background:#f5f7f5;border:1px solid #dce4df;border-radius:8px;padding:12px 14px;font-size:11.5px;line-height:1.55;max-width:300px">
             <div style="font-weight:700;color:#0f1f18;margin-bottom:4px">EFT Banking Details (South Africa)</div>
-            Bank: <strong>${esc(company.bankName)}</strong><br />
+            Bank: <strong>${esc(company.bankName || 'Set in Settings')}</strong><br />
             Account Holder: <strong>${esc(company.accountHolder)}</strong><br />
-            Account Number: <strong class="mono">${esc(company.accountNumber)}</strong><br />
-            Branch Code: <strong class="mono">${esc(company.branchCode)}</strong> (${esc(company.accountType)})<br />
+            Account Number: <strong class="mono">${esc(company.accountNumber || '—')}</strong><br />
+            Branch Code: <strong class="mono">${esc(company.branchCode || '—')}</strong> (${esc(company.accountType)})<br />
             Reference: <strong class="mono">${esc(inv.invoiceNumber)}</strong>
           </div>
 
           <div style="min-width:210px">
-            <div class="flex justify-between" style="padding:6px 0;font-size:12.5px;color:#4b6156">
-              <span>Subtotal</span>
-              <span class="mono">${formatZar(totalZar)}</span>
-            </div>
-            <div class="flex justify-between" style="padding:6px 0;font-size:12px;color:#4b6156">
-              <span>VAT / Tax</span>
-              <span class="mono">R 0 (Non-VAT)</span>
-            </div>
+            <div class="flex justify-between" style="padding:6px 0;font-size:12.5px;color:#4b6156"><span>Subtotal</span><span class="mono">${formatZar(totalZar)}</span></div>
+            <div class="flex justify-between" style="padding:6px 0;font-size:12px;color:#4b6156"><span>VAT / Tax</span><span class="mono">R 0 (Non-VAT)</span></div>
             <div class="flex justify-between" style="padding:10px 0 4px;border-top:2px solid #0f1f18;font-size:16px;font-weight:800;color:#0f1f18">
-              <span>Total Due (ZAR)</span>
-              <span class="mono" style="color:#059669">${formatZar(totalZar)}</span>
+              <span>Total Due (ZAR)</span><span class="mono" style="color:#059669">${formatZar(totalZar)}</span>
             </div>
           </div>
         </div>
@@ -286,54 +279,67 @@ function renderInvoiceMaker() {
   `;
 }
 
-function renderRetainersTab() {
-  const { retainers, clients } = store.state;
+function renderRetainersTab(retainerProjects) {
+  const { clients } = store.state;
   return `
     <div class="card">
       <div class="card-header">
         <div>
           <h3 class="card-title">Monthly Retainers</h3>
-          <p class="card-subtitle">Predictable ZAR recurring revenue — generate a branded non-VAT monthly invoice in one click.</p>
+          <p class="card-subtitle">Automatically synced from your Monthly Retainer projects in Clients & Projects (Admin, Software Setup & Monthly Fee).</p>
         </div>
-        <button class="btn btn-primary btn-sm" id="ret-add-btn">${icon('plus')} Add Retainer</button>
+        <button class="btn btn-primary btn-sm" id="fin-go-clients">${icon('plus')} New Retainer Project</button>
       </div>
-      <div class="grid-3">
-        ${retainers.map((r) => {
-          const cl = clients.find((c) => c.id === r.clientId);
-          return `
-            <div class="card card-tight" style="background:var(--surface-elevated)">
-              <div class="flex items-center justify-between gap-2">
-                <span class="badge ${r.status === 'Active' ? 'badge-brand' : 'badge-amber'}">${esc(r.status)}</span>
-                <span class="text-xs text-muted">Bills day <strong class="mono">${r.billingDay}</strong></span>
+      ${retainerProjects.length ? `
+        <div class="grid-3">
+          ${retainerProjects.map((p) => {
+            const cl = clients.find((c) => c.id === p.clientId);
+            const com = calculateProjectCommercials(p);
+            const status = p.retainerStatus || 'Active';
+            return `
+              <div class="card card-tight" style="background:var(--surface-elevated)">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="badge ${status === 'Active' ? 'badge-brand' : 'badge-amber'}">${esc(status)}</span>
+                  <span class="text-xs text-muted">Bills day <strong class="mono">${p.billingDay || 1}</strong></span>
+                </div>
+                <div class="font-bold mt-3" style="font-size:15px">${esc(cl?.company || 'Client')}</div>
+                <div class="text-xs text-secondary mt-2">${esc(p.name)}</div>
+                <div class="mono font-bold mt-3" style="font-size:22px;color:var(--sage)">${formatZar(com.monthlyFee)}<span class="text-xs text-muted">/mo</span></div>
+                <div class="text-xs text-muted mt-2">Admin: ${formatZar(com.adminFee)} · Setup: ${formatZar(com.setupFee)}</div>
+                <div class="flex gap-2 mt-3 flex-wrap" style="padding-top:10px;border-top:1px solid var(--border)">
+                  <button class="btn btn-xs btn-primary" data-gen-ret-inv="${esc(p.id)}">${icon('receipt', 12)} Invoice Month</button>
+                  <button class="btn btn-xs" data-toggle-ret="${esc(p.id)}">${status === 'Active' ? 'Pause' : 'Activate'}</button>
+                </div>
               </div>
-              <div class="font-bold mt-3" style="font-size:15px">${esc(cl?.company || 'Client')}</div>
-              <div class="text-xs text-secondary mt-2">${esc(r.title)}</div>
-              <div class="mono font-bold mt-3" style="font-size:22px;color:var(--sage)">${formatZar(r.monthlyFeeZar)}<span class="text-xs text-muted">/mo</span></div>
-              <div class="text-xs text-muted mt-2">Last invoiced: <span class="mono">${esc(r.lastInvoicedMonth || 'Not yet')}</span></div>
-              <div class="flex gap-2 mt-3" style="padding-top:10px;border-top:1px solid var(--border)">
-                <button class="btn btn-xs btn-primary" data-gen-ret-inv="${esc(r.id)}">${icon('receipt', 12)} Generate Invoice</button>
-                <button class="btn btn-xs" data-toggle-ret="${esc(r.id)}">${r.status === 'Active' ? 'Pause' : 'Activate'}</button>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
+          No monthly retainers yet. Create a project with <strong>Engagement Type: Monthly Retainer</strong> inside Clients & Projects.
+        </div>
+      `}
     </div>
   `;
 }
 
 function createBlankInvoice(preset = {}) {
-  const firstClientId = store.state.clients[0]?.id || '';
+  const firstClientId = store.state.clients[0]?.id;
+  if (!preset.clientId && !firstClientId) {
+    showToast('Add a client in Clients & Projects first');
+    store.navigate('clients');
+    return;
+  }
   const inv = {
     id: `inv_${Date.now()}`,
     invoiceNumber: nextInvoiceNumber(),
     clientId: preset.clientId || firstClientId,
     projectId: preset.projectId || undefined,
-    retainerId: preset.retainerId || undefined,
+    isRetainerInvoice: Boolean(preset.isRetainerInvoice),
     issueDate: todayIso(),
     dueDate: todayIso(),
     status: 'Draft',
-    items: preset.items || [{ id: `it_${Date.now()}`, description: 'Greenway Solutions — Consulting & Implementation', quantity: 1, unitPriceZar: 15000 }],
+    items: preset.items || [{ id: `it_${Date.now()}`, description: 'Greenway Solutions — Services', quantity: 1, unitPriceZar: 0 }],
     notes: 'Please use invoice number as EFT payment reference. Thank you!',
   };
   store.update((s) => ({ ...s, invoices: [...s.invoices, inv] }));
@@ -345,7 +351,7 @@ export function bindFinance(root) {
   root.querySelectorAll('[data-fin-tab]').forEach((btn) => {
     btn.addEventListener('click', () => store.setUi({ financeTab: btn.getAttribute('data-fin-tab') }));
   });
-
+  root.querySelector('#fin-go-clients')?.addEventListener('click', () => store.navigate('clients'));
   root.querySelector('#fin-create-inv')?.addEventListener('click', () => createBlankInvoice());
 
   root.querySelectorAll('[data-mark-paid]').forEach((btn) => {
@@ -360,108 +366,54 @@ export function bindFinance(root) {
   });
 
   root.querySelectorAll('[data-edit-inv]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      store.setUi({ financeTab: 'maker', selectedInvoiceId: btn.getAttribute('data-edit-inv') });
-    });
-  });
-
-  // Retainers Tab actions
-  root.querySelector('#ret-add-btn')?.addEventListener('click', () => {
-    openModal({
-      title: 'Add Monthly Retainer',
-      bodyHtml: `
-        <form id="add-ret-form" class="form-grid">
-          <div class="field span-2"><label>Client *</label>
-            <select class="select" name="clientId" required>
-              ${store.state.clients.map((c) => `<option value="${esc(c.id)}">${esc(c.company)}</option>`).join('')}
-            </select>
-          </div>
-          <div class="field span-2"><label>Retainer Scope Title *</label><input class="input" name="title" required placeholder="e.g. Monthly Growth & Systems Care" /></div>
-          <div class="field"><label>Monthly Fee (ZAR, No Tax) *</label><input class="input mono" type="number" name="monthlyFeeZar" value="8500" required /></div>
-          <div class="field"><label>Billing Day (1-28)</label><input class="input mono" type="number" min="1" max="28" name="billingDay" value="1" /></div>
-        </form>
-      `,
-      footerHtml: `<button class="btn" id="ar-cancel">Cancel</button><button class="btn btn-primary" id="ar-save">Save Retainer</button>`,
-      onMount(modalRoot, close) {
-        modalRoot.querySelector('#ar-cancel')?.addEventListener('click', close);
-        modalRoot.querySelector('#ar-save')?.addEventListener('click', () => {
-          const form = modalRoot.querySelector('#add-ret-form');
-          if (!form.reportValidity()) return;
-          const fd = new FormData(form);
-          const ret = {
-            id: `ret_${Date.now()}`,
-            clientId: String(fd.get('clientId')),
-            title: String(fd.get('title')).trim(),
-            monthlyFeeZar: Number(fd.get('monthlyFeeZar')) || 0,
-            billingDay: Number(fd.get('billingDay')) || 1,
-            status: 'Active',
-            startDate: todayIso(),
-          };
-          store.update((s) => ({ ...s, retainers: [ret, ...s.retainers] }));
-          close();
-          showToast('Monthly retainer added');
-        });
-      },
-    });
+    btn.addEventListener('click', () => store.setUi({ financeTab: 'maker', selectedInvoiceId: btn.getAttribute('data-edit-inv') }));
   });
 
   root.querySelectorAll('[data-gen-ret-inv]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const retId = btn.getAttribute('data-gen-ret-inv');
-      const r = store.state.retainers.find((x) => x.id === retId);
-      if (!r) return;
+      const pid = btn.getAttribute('data-gen-ret-inv');
+      const p = store.state.projects.find((x) => x.id === pid);
+      if (!p) return;
       const monthLabel = new Date().toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' });
-      const ym = todayIso().slice(0, 7);
       store.update((s) => ({
         ...s,
-        retainers: s.retainers.map((x) => (x.id === retId ? { ...x, lastInvoicedMonth: ym } : x)),
+        projects: s.projects.map((x) => (x.id === pid ? { ...x, lastInvoicedMonth: todayIso().slice(0, 7) } : x)),
       }));
       createBlankInvoice({
-        clientId: r.clientId,
-        retainerId: r.id,
-        items: [{ id: `it_${Date.now()}`, description: `Monthly Retainer (${monthLabel}) — ${r.title}`, quantity: 1, unitPriceZar: r.monthlyFeeZar }],
+        clientId: p.clientId,
+        projectId: p.id,
+        isRetainerInvoice: true,
+        items: [{ id: `it_${Date.now()}`, description: `Monthly Retainer (${monthLabel}) — ${p.name}`, quantity: 1, unitPriceZar: p.monthlyFeeZar || 0 }],
       });
     });
   });
 
   root.querySelectorAll('[data-toggle-ret]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-toggle-ret');
+      const pid = btn.getAttribute('data-toggle-ret');
       store.update((s) => ({
         ...s,
-        retainers: s.retainers.map((r) => (r.id === id ? { ...r, status: r.status === 'Active' ? 'Paused' : 'Active' } : r)),
+        projects: s.projects.map((p) => (p.id === pid ? { ...p, retainerStatus: (p.retainerStatus || 'Active') === 'Active' ? 'Paused' : 'Active' } : p)),
       }));
     });
   });
 
-  // Invoice Maker bindings
   const invId = store.ui.selectedInvoiceId || store.state.invoices[store.state.invoices.length - 1]?.id;
   if (!invId) return;
-
   const patchInv = (fn) => {
-    store.update((s) => ({
-      ...s,
-      invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)),
-    }));
+    store.update((s) => ({ ...s, invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)) }));
   };
 
-  root.querySelector('#inv-switcher')?.addEventListener('change', (e) => {
-    store.setUi({ selectedInvoiceId: e.target.value });
-  });
+  root.querySelector('#inv-switcher')?.addEventListener('change', (e) => store.setUi({ selectedInvoiceId: e.target.value }));
   root.querySelector('#inv-num')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, invoiceNumber: e.target.value })));
   root.querySelector('#inv-status')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, status: e.target.value, paidDate: e.target.value === 'Paid' ? todayIso() : i.paidDate })));
   root.querySelector('#inv-client')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, clientId: e.target.value })));
   root.querySelector('#inv-issue')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, issueDate: e.target.value })));
   root.querySelector('#inv-due')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, dueDate: e.target.value })));
   root.querySelector('#inv-notes')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, notes: e.target.value })));
-
   root.querySelector('#inv-add-item')?.addEventListener('click', () => {
-    patchInv((i) => ({
-      ...i,
-      items: [...(i.items || []), { id: `it_${Date.now()}`, description: 'Additional Deliverable', quantity: 1, unitPriceZar: 5000 }],
-    }));
+    patchInv((i) => ({ ...i, items: [...(i.items || []), { id: `it_${Date.now()}`, description: 'Line Item', quantity: 1, unitPriceZar: 0 }] }));
   });
-
   root.querySelectorAll('[data-item-desc]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const idx = Number(inp.getAttribute('data-item-desc'));
@@ -486,14 +438,10 @@ export function bindFinance(root) {
       patchInv((i) => ({ ...i, items: i.items.filter((_, k) => k !== idx) }));
     });
   });
-
   root.querySelector('#inv-delete')?.addEventListener('click', () => {
     store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== invId) }));
     store.setUi({ financeTab: 'invoices', selectedInvoiceId: null });
     showToast('Invoice deleted');
   });
-
-  root.querySelector('#inv-print-pdf')?.addEventListener('click', () => {
-    window.print();
-  });
+  root.querySelector('#inv-print-pdf')?.addEventListener('click', () => window.print());
 }

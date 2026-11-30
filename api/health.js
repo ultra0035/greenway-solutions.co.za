@@ -3,7 +3,8 @@ export default function handler(req, res) {
     status: 'ok',
     service: 'greenway-bos',
     platform: 'vercel',
-    mode: 'phase-1-local-with-phase-2-stubs',
+    openaiConfigured: Boolean(process.env.OPENAI_API_KEY),
+    openaiModel: process.env.OPENAI_MODEL || 'gpt-4o-mini',
     timestamp: new Date().toISOString(),
   });
 }
