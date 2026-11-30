@@ -833,60 +833,236 @@ table.data-table tbody tr:hover {
   cursor: grabbing;
 }
 
-/* ---------- Calendar ---------- */
+/* ---------- Pipeline Stage Stepper & Channel Switcher ---------- */
+.stage-stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 6px 2px 10px;
+  margin-bottom: 10px;
+}
+
+.stage-step-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.stage-step-btn:hover {
+  border-color: var(--brand-border);
+  background: var(--brand-soft);
+  color: var(--fg);
+}
+
+.stage-step-num {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--stone-soft);
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.channel-switcher {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.channel-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.channel-tab:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+
+.channel-tab.active-wa {
+  background: var(--brand-soft);
+  border-color: var(--brand-border);
+  color: var(--fg);
+}
+
+.channel-tab.active-email {
+  background: var(--sky-soft);
+  border-color: rgba(56, 189, 248, 0.35);
+  color: var(--fg);
+}
+
+/* ---------- Refined Calendar Month Grid & Day Panel ---------- */
+.cal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) 310px;
+  gap: 16px;
+  align-items: start;
+}
+
 .cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  border-top: 1px solid var(--border);
-  border-left: 1px solid var(--border);
-  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
   overflow: hidden;
+  background: var(--border);
+  gap: 1px;
 }
 
 .cal-day-head {
-  padding: 8px;
+  padding: 9px 8px;
   font-size: 11px;
-  font-weight: 650;
+  font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
-  color: var(--fg-muted);
+  letter-spacing: 0.07em;
+  color: var(--fg-secondary);
   background: var(--bg-subtle);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
   text-align: center;
 }
 
+.cal-day-head.weekend {
+  color: var(--fg-muted);
+}
+
 .cal-cell {
-  min-height: 106px;
-  padding: 7px;
+  min-height: 98px;
+  padding: 7px 8px;
   background: var(--surface);
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   gap: 4px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  position: relative;
+}
+
+.cal-cell:hover {
+  background: var(--surface-hover);
+}
+
+.cal-cell.weekend {
+  background: var(--surface-elevated);
 }
 
 .cal-cell.muted {
   background: var(--bg-subtle);
-  opacity: 0.58;
+  opacity: 0.52;
 }
 
-.cal-cell.today {
+.cal-cell.selected {
+  box-shadow: inset 0 0 0 2px var(--brand);
   background: var(--brand-soft);
+}
+
+.cal-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.cal-day-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+}
+
+.cal-day-num.today {
+  background: var(--brand);
+  color: #041d12;
+  font-weight: 800;
+}
+
+.cal-quick-add {
+  opacity: 0;
+  border: none;
+  background: var(--stone-soft);
+  color: var(--fg-secondary);
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: opacity 0.12s ease, background 0.12s ease;
+}
+
+.cal-cell:hover .cal-quick-add,
+.cal-cell.selected .cal-quick-add {
+  opacity: 1;
+}
+
+.cal-quick-add:hover {
+  background: var(--brand);
+  color: #041d12;
 }
 
 .cal-event {
   padding: 3px 6px;
   border-radius: 6px;
   background: var(--brand-soft);
-  border: 1px solid var(--brand-border);
+  border-left: 3px solid var(--brand);
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg);
+}
+
+.cal-event.meet {
+  background: var(--sky-soft);
+  border-left-color: var(--sky);
+}
+
+.cal-event.other {
+  background: var(--amber-soft);
+  border-left-color: var(--amber);
+}
+
+@media (max-width: 1100px) {
+  .cal-layout {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ---------- Invoice A4 Preview Sheet ---------- */

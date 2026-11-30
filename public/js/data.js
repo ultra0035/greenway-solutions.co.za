@@ -14,6 +14,12 @@ export const PIPELINE_STAGES = [
 
 export const TASK_COLUMNS = ['Backlog', 'In Progress', 'Review', 'Done'];
 
+export const PRICED_STAGES = new Set(['Offer', 'Booked Meeting', 'Won']);
+
+export function isStagePriced(stage) {
+  return PRICED_STAGES.has(stage);
+}
+
 export const SA_VAT_THRESHOLD_ZAR = 1_000_000;
 
 export function esc(str) {
@@ -133,11 +139,13 @@ export function createSeedState() {
         listeningEnabled: true,
         listeningChannels: { whatsapp: true, email: true },
         stage: 'Interested',
-        dealValueZar: 28000,
+        dealValueZar: 0,
         outboundCount: 2,
         lastContactedAt: '2026-11-26T09:15:00Z',
         lastReplyAt: '2026-11-27T14:22:00Z',
         unreadCount: 1,
+        unreadWhatsapp: 1,
+        unreadEmail: 0,
         notes: 'Loved the audit screenshot. Wants to see timeline and retainer option.',
       },
       {
@@ -164,6 +172,8 @@ export function createSeedState() {
         lastContactedAt: '2026-11-25T11:00:00Z',
         lastReplyAt: '2026-11-26T16:10:00Z',
         unreadCount: 1,
+        unreadWhatsapp: 1,
+        unreadEmail: 0,
         notes: 'Discovery & proposal walkthrough booked via Google Meet.',
       },
       {
@@ -189,7 +199,9 @@ export function createSeedState() {
         outboundCount: 3,
         lastContactedAt: '2026-11-27T08:40:00Z',
         lastReplyAt: '2026-11-27T10:05:00Z',
-        unreadCount: 0,
+        unreadCount: 1,
+        unreadWhatsapp: 0,
+        unreadEmail: 1,
         notes: 'Sent R45,000 build + R8,500/m retainer proposal via Hostking email.',
       },
       {
@@ -211,10 +223,12 @@ export function createSeedState() {
         listeningEnabled: true,
         listeningChannels: { whatsapp: true, email: true },
         stage: '1st Outreach',
-        dealValueZar: 24000,
+        dealValueZar: 0,
         outboundCount: 1,
         lastContactedAt: '2026-11-27T16:30:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Sent 1st outreach manually from phone; listener picked up outbound.',
       },
       {
@@ -236,10 +250,12 @@ export function createSeedState() {
         listeningEnabled: true,
         listeningChannels: { whatsapp: true, email: true },
         stage: '2nd Outreach',
-        dealValueZar: 18500,
+        dealValueZar: 0,
         outboundCount: 2,
         lastContactedAt: '2026-11-26T13:10:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Followed up with short value note.',
       },
       {
@@ -261,10 +277,12 @@ export function createSeedState() {
         listeningEnabled: true,
         listeningChannels: { whatsapp: true, email: true },
         stage: '3rd Outreach',
-        dealValueZar: 32000,
+        dealValueZar: 0,
         outboundCount: 3,
         lastContactedAt: '2026-11-27T07:45:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Final touch sent via Hostking email.',
       },
       {
@@ -286,11 +304,13 @@ export function createSeedState() {
         listeningEnabled: true,
         listeningChannels: { whatsapp: true, email: true },
         stage: 'Call',
-        dealValueZar: 22000,
+        dealValueZar: 0,
         outboundCount: 2,
         lastContactedAt: '2026-11-27T11:30:00Z',
         lastReplyAt: '2026-11-27T12:15:00Z',
         unreadCount: 1,
+        unreadWhatsapp: 1,
+        unreadEmail: 0,
         notes: 'Asked for a quick 10-min WhatsApp call this week.',
       },
       {
@@ -317,6 +337,8 @@ export function createSeedState() {
         lastContactedAt: '2026-11-20T09:00:00Z',
         lastReplyAt: '2026-11-20T09:30:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Active retainer client.',
       },
       {
@@ -342,6 +364,8 @@ export function createSeedState() {
         outboundCount: 2,
         lastContactedAt: '2026-11-15T14:00:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Converted cleanly. High referral potential.',
       },
       {
@@ -363,10 +387,12 @@ export function createSeedState() {
         listeningEnabled: false,
         listeningChannels: { whatsapp: true, email: true },
         stage: 'Lost / Ghosted',
-        dealValueZar: 16000,
+        dealValueZar: 0,
         outboundCount: 3,
         lastContactedAt: '2026-11-12T10:00:00Z',
         unreadCount: 0,
+        unreadWhatsapp: 0,
+        unreadEmail: 0,
         notes: 'Re-engage in Q1 2027.',
       },
     ],

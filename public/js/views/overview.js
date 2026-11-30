@@ -132,7 +132,7 @@ export function renderOverview() {
                 <div style="width:128px;font-size:12.5px" class="truncate">${esc(s.stage)}</div>
                 <div class="progress-track" style="flex:1"><div class="progress-fill ${s.stage === 'Lost / Ghosted' ? 'red' : s.stage === 'Booked Meeting' || s.stage === 'Offer' ? 'sky' : ''}" style="width:${Math.max(pct, s.count ? 8 : 0)}%"></div></div>
                 <div class="mono text-xs" style="width:28px;text-align:right">${s.count}</div>
-                <div class="mono text-xs text-muted" style="width:86px;text-align:right">${formatZar(s.valueZar)}</div>
+                <div class="mono text-xs text-muted" style="width:86px;text-align:right">${s.valueZar > 0 ? formatZar(s.valueZar) : '—'}</div>
               </div>
             `;
           }).join('')}
@@ -180,7 +180,9 @@ export function bindOverview(root) {
   root.querySelectorAll('[data-open-inbox]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const contactId = btn.getAttribute('data-open-inbox');
-      store.navigate('inbox', { inboxContactId: contactId });
+      const c = store.state.contacts.find((x) => x.id === contactId);
+      const targetChannel = c && (c.unreadEmail || 0) > 0 && !(c.unreadWhatsapp > 0) ? 'email' : 'whatsapp';
+      store.navigate('inbox', { inboxContactId: contactId, inboxChannel: targetChannel });
     });
   });
 }

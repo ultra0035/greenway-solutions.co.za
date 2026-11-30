@@ -5,8 +5,9 @@ import { icon } from '../icons.js';
 import { store, showToast, copyText } from '../store.js';
 
 export function renderSettings() {
-  const { company, integrations, theme } = store.state;
+  const { company, integrations, theme, contacts, projects, invoices } = store.state;
   const origin = window.location.origin.startsWith('http') ? window.location.origin : 'https://your-greenway-bos-domain.co.za';
+  const totalRecords = (contacts?.length || 0) + (projects?.length || 0) + (invoices?.length || 0);
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
@@ -16,6 +17,30 @@ export function renderSettings() {
       </div>
       <div class="flex gap-2">
         <button class="btn" id="set-toggle-theme">${theme === 'dark' ? icon('sun') : icon('moon')} Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode</button>
+      </div>
+    </div>
+
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Stored BOS Records</span><span class="badge badge-brand">Synced</span></div>
+        <div class="kpi-value">${totalRecords}</div>
+        <div class="kpi-meta">${contacts.length} contacts · ${projects.length} projects · ${invoices.length} invoices</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Listener Architecture</span><span class="badge badge-brand">Safe</span></div>
+        <div class="kpi-value">Read-Only</div>
+        <div class="kpi-meta">WhatsApp + Hostking IMAP · Zero auto-send</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Billing & Tax Mode</span><span class="badge">South Africa</span></div>
+        <div class="kpi-value">ZAR · 0%</div>
+        <div class="kpi-meta">Non-VAT Vendor (&lt; R1,000,000 threshold)</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Phase 2 APIs</span><span class="badge badge-sky">Vercel Ready</span></div>
+        <div class="kpi-value">5 Routes</div>
+        <div class="kpi-meta">WhatsApp, Hostking, Vision AI, Calendar, Health</div>
       </div>
     </div>
 

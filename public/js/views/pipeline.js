@@ -1,10 +1,80 @@
 // 9-Stage Outreach & Messaging Sales Pipeline
-// Exact Stages: 1st Outreach, 2nd Outreach, 3rd Outreach, Call, Interested, Offer, Booked Meeting, Won, Lost / Ghosted
-// Moving to Won launches 1-click Convert to Client + Project + Monthly Retainer flow.
+// Top KPI Score Cards + Ordered 1→9 Stage Stepper + Sort Controls + 1-Click Advance
+// Deal Value is strictly set once a lead reaches Offer stage (auto-prompts Set Offer Modal + inline Edit)
 
-import { PIPELINE_STAGES, esc, formatZar, formatCompact, stageBadgeClass, todayIso } from '../data.js';
+import { PIPELINE_STAGES, isStagePriced, esc, formatZar, formatCompact, stageBadgeClass, todayIso } from '../data.js';
+import { computeAnalytics } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, openModal, showToast } from '../store.js';
+
+const HEAT_RANK = { Hot: 3, Warm: 2, Cold: 1 };
+
+function sortStageCards(cards, sortBy) {
+  const copy = [...cards];
+  if (sortBy === 'heat') {
+    return copy.sort((a, b) => (HEAT_RANK[b.heatScore] || 0) - (HEAT_RANK[a.heatScore] || 0));
+  }
+  if (sortBy === 'value') {
+    return copy.sort((a, b) => (Number(b.dealValueZar) || 0) - (Number(a.dealValueZar) || 0));
+  }
+  if (sortBy === 'az') {
+    return copy.sort((a, b) => (a.company || '').localeCompare(b.company || ''));
+  }
+  // newest saveDate first
+  return copy.sort((a, b) => (b.saveDate || '').localeCompare(a.saveDate || ''));
+}
+
+export function openSetOfferValueModal(contact, targetStage = contact.stage, afterSave = null) {
+  openModal({
+    title: `Set Offer Deal Value (ZAR) — ${esc(contact.company)}`,
+    bodyHtml: `
+      <p class="text-secondary text-sm" style="margin-top:0">
+        Deal value is captured starting at the <strong>Offer</strong> stage so your ZAR pipeline forecast stays 100% real (no guessed numbers on cold leads).
+      </p>
+      <form id="offer-val-form" class="form-grid mt-3">
+        <div class="field span-2">
+          <label>Formal Offer Value (ZAR · No Tax) *</label>
+          <input class="input mono" type="number" min="0" step="500" name="dealValueZar" value="${contact.dealValueZar || 25000}" required autofocus />
+        </div>
+        <div class="field span-2">
+          <label>Offer Scope / Proposal Notes</label>
+          <textarea class="textarea" name="notes" placeholder="e.g. R35,000 build + R7,500/m optional retainer...">${esc(contact.notes || '')}</textarea>
+        </div>
+      </form>
+    `,
+    footerHtml: `
+      <button class="btn" id="ov-cancel">Cancel</button>
+      <button class="btn btn-primary" id="ov-save">${icon('check')} Save ZAR Offer Value</button>
+    `,
+    onMount(modalRoot, close) {
+      modalRoot.querySelector('#ov-cancel')?.addEventListener('click', close);
+      modalRoot.querySelector('#ov-save')?.addEventListener('click', () => {
+        const form = modalRoot.querySelector('#offer-val-form');
+        if (!form.reportValidity()) return;
+        const fd = new FormData(form);
+        const dealValueZar = Math.max(0, Number(fd.get('dealValueZar')) || 0);
+        const notes = String(fd.get('notes') || '').trim();
+        store.update((s) => ({
+          ...s,
+          contacts: s.contacts.map((c) =>
+            c.id === contact.id ? { ...c, stage: targetStage, dealValueZar, notes } : c
+          ),
+          automationLog: [
+            {
+              id: `al_${Date.now()}`,
+              timestamp: new Date().toISOString(),
+              text: `${contact.company} priced at ${formatZar(dealValueZar)} in ${targetStage} stage.`,
+            },
+            ...(s.automationLog || []),
+          ].slice(0, 30),
+        }));
+        close();
+        showToast(`Set ${contact.company} offer value to ${formatZar(dealValueZar)}`);
+        if (typeof afterSave === 'function') afterSave({ ...contact, stage: targetStage, dealValueZar, notes });
+      });
+    },
+  });
+}
 
 export function openWonConversionModal(contact) {
   const existingClient = store.state.clients.find((cl) => cl.contactId === contact.id || cl.company === contact.company);
@@ -17,11 +87,11 @@ export function openWonConversionModal(contact) {
     title: `Deal Won! Convert ${esc(contact.company)} into Client & Project`,
     bodyHtml: `
       <p class="text-secondary text-sm" style="margin-top:0">
-        Congrats! Moving <strong>${esc(contact.company)}</strong> to <strong>Won</strong> can automatically create their Client profile, seed an active Project with Kanban board & Client Portal, and attach an optional Monthly Retainer.
+        Congrats! Moving <strong>${esc(contact.company)}</strong> to <strong>Won</strong> automatically creates their Client profile, seeds an active Project with Kanban board & Client Portal, and attaches an optional Monthly Retainer.
       </p>
       <form id="won-convert-form" class="form-grid mt-3">
         <div class="field span-2"><label>Project Name</label><input class="input" name="projectName" value="${esc(contact.company)} — Digital Growth Build" required /></div>
-        <div class="field"><label>Project Budget (ZAR, No Tax)</label><input class="input mono" type="number" name="budgetZar" value="${contact.dealValueZar || 28000}" /></div>
+        <div class="field"><label>Agreed Project Budget (ZAR · No Tax)</label><input class="input mono" type="number" name="budgetZar" value="${contact.dealValueZar || 25000}" /></div>
         <div class="field"><label>Target Launch Date</label><input class="input mono" type="date" name="targetEndDate" value="2026-12-20" /></div>
         <div class="field"><label>Monthly Retainer (ZAR — 0 if none)</label><input class="input mono" type="number" name="retainerZar" value="7500" /></div>
         <div class="field"><label>Retainer Title</label><input class="input" name="retainerTitle" value="Monthly Care & Growth Optimization" /></div>
@@ -85,6 +155,7 @@ export function openWonConversionModal(contact) {
 
         store.update((s) => ({
           ...s,
+          contacts: s.contacts.map((c) => (c.id === contact.id ? { ...c, dealValueZar: budgetZar } : c)),
           clients: [newClient, ...s.clients],
           projects: [newProject, ...s.projects],
           retainers: [...newRetainers, ...s.retainers],
@@ -105,11 +176,19 @@ function moveContactToStage(contactId, targetStage) {
   const contact = store.state.contacts.find((c) => c.id === contactId);
   if (!contact || contact.stage === targetStage) return;
 
+  // When entering Offer (or Booked Meeting / Won without an offer value yet), prompt founder to set the real ZAR deal value!
+  if (isStagePriced(targetStage) && !(Number(contact.dealValueZar) > 0)) {
+    openSetOfferValueModal(contact, targetStage, (updated) => {
+      if (targetStage === 'Won') openWonConversionModal(updated);
+    });
+    return;
+  }
+
   store.update((s) => ({
     ...s,
     contacts: s.contacts.map((c) => (c.id === contactId ? { ...c, stage: targetStage } : c)),
     automationLog: [
-      { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Pipeline: ${contact.company} moved from ${contact.stage} → ${targetStage}.` },
+      { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Pipeline: ${contact.company} moved ${contact.stage} → ${targetStage}.` },
       ...(s.automationLog || []),
     ].slice(0, 30),
   }));
@@ -124,18 +203,25 @@ function moveContactToStage(contactId, targetStage) {
 export function renderPipeline() {
   const { state, ui } = store;
   const view = ui.pipelineView || 'kanban';
-  const totalOpen = state.contacts
-    .filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted')
-    .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+  const sortBy = ui.pipelineSort || 'newest';
+  const stats = computeAnalytics(state);
+  const activeLeadsCount = state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length;
+  const bookedCount = state.contacts.filter((c) => c.stage === 'Booked Meeting').length;
+  const offerCount = state.contacts.filter((c) => c.stage === 'Offer').length;
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Outreach & Messaging Pipeline</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">9-stage founder sales pipeline · Drag cards between columns or drop into <strong>Won</strong> to spin up a Client & Project.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Ordered 1 → 9 sales progression. Deal value (ZAR) is set once a lead enters <strong>Offer</strong> — drag cards or click <strong>Advance →</strong>.</p>
       </div>
-      <div class="flex items-center gap-3 flex-wrap">
-        <span class="badge badge-brand mono">Open Pipeline: ${formatZar(totalOpen)}</span>
+      <div class="flex items-center gap-2 flex-wrap">
+        <select class="select" id="pipe-sort" style="width:170px;padding:6px 10px;font-size:12.5px">
+          <option value="newest" ${sortBy === 'newest' ? 'selected' : ''}>Sort: Newest Saved</option>
+          <option value="heat" ${sortBy === 'heat' ? 'selected' : ''}>Sort: Hot Leads First</option>
+          <option value="value" ${sortBy === 'value' ? 'selected' : ''}>Sort: Highest ZAR Value</option>
+          <option value="az" ${sortBy === 'az' ? 'selected' : ''}>Sort: Company A–Z</option>
+        </select>
         <div class="tabs">
           <button class="tab-btn ${view === 'kanban' ? 'active' : ''}" data-pipe-view="kanban">Kanban (9 Stages)</button>
           <button class="tab-btn ${view === 'list' ? 'active' : ''}" data-pipe-view="list">List View</button>
@@ -143,20 +229,63 @@ export function renderPipeline() {
       </div>
     </div>
 
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Active Pipeline Leads</span><span class="badge">Stages 1–7</span></div>
+        <div class="kpi-value">${activeLeadsCount}</div>
+        <div class="kpi-meta">Pre-offer leads don’t inflate ZAR totals</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Priced Offers & Meetings</span><span class="badge badge-sky">${offerCount + bookedCount} priced</span></div>
+        <div class="kpi-value">${formatZar(stats.offerStageZar)}</div>
+        <div class="kpi-meta">${offerCount} in Offer · ${bookedCount} Booked Meetings</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Won Deals Value (ZAR)</span><span class="badge badge-brand">${stats.wonCount} won</span></div>
+        <div class="kpi-value">${formatZar(stats.wonRevenueZar)}</div>
+        <div class="kpi-meta">Close / win rate: <strong class="mono">${stats.winRatePct}%</strong></div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Auto-Listener Watch</span><span class="badge badge-brand">Active</span></div>
+        <div class="kpi-value">${stats.listeningCount}</div>
+        <div class="kpi-meta">Auto-advances 1st → 2nd → 3rd Outreach</div>
+      </div>
+    </div>
+
+    <!-- Numbered 1→9 Stage Order Quick-Jump Stepper -->
+    <div class="stage-stepper" aria-label="Pipeline stage order jump bar">
+      ${PIPELINE_STAGES.map((stage, idx) => {
+        const count = state.contacts.filter((c) => c.stage === stage).length;
+        return `
+          <button class="stage-step-btn" data-jump-stage="${esc(stage)}">
+            <span class="stage-step-num">${idx + 1}</span>
+            <span>${esc(stage)}</span>
+            <span class="mono text-xs" style="color:var(--brand)">${count}</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+
     ${view === 'kanban' ? `
       <div class="kanban-board" id="pipeline-kanban">
-        ${PIPELINE_STAGES.map((stage) => {
-          const cards = state.contacts.filter((c) => c.stage === stage);
+        ${PIPELINE_STAGES.map((stage, stageIdx) => {
+          const cards = sortStageCards(state.contacts.filter((c) => c.stage === stage), sortBy);
+          const priced = isStagePriced(stage);
           const colSum = cards.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+          const nextStage = stageIdx < PIPELINE_STAGES.length - 2 ? PIPELINE_STAGES[stageIdx + 1] : null;
           return `
-            <div class="kanban-col" data-stage="${esc(stage)}">
+            <div class="kanban-col" data-stage="${esc(stage)}" id="col-stage-${stageIdx}">
               <div class="kanban-col-head">
                 <div>
                   <div class="flex items-center gap-2">
+                    <span class="stage-step-num">${stageIdx + 1}</span>
                     <span class="font-bold text-sm">${esc(stage)}</span>
                     <span class="badge ${stageBadgeClass(stage)} mono" style="font-size:10.5px">${cards.length}</span>
                   </div>
-                  <div class="mono text-xs text-muted mt-2" style="margin-top:2px">${formatZar(colSum)}</div>
+                  <div class="mono text-xs text-muted" style="margin-top:4px">
+                    ${priced ? formatZar(colSum) : 'Value set at Offer stage'}
+                  </div>
                 </div>
               </div>
               <div class="kanban-col-body" data-drop-stage="${esc(stage)}">
@@ -166,14 +295,26 @@ export function renderPipeline() {
                       <span class="font-semibold text-sm truncate">${esc(c.company)}</span>
                       <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}" style="font-size:10px">${esc(c.heatScore || 'Warm')}</span>
                     </div>
-                    <div class="text-xs text-muted mt-2" style="margin-top:3px">${esc(c.name)} · ${esc(c.industry)}</div>
+                    <div class="text-xs text-muted" style="margin-top:3px">${esc(c.name)} · ${esc(c.industry)}</div>
+
                     <div class="flex items-center justify-between mt-3" style="margin-top:9px">
-                      <span class="mono text-xs font-bold">${formatZar(c.dealValueZar)}</span>
+                      ${priced || c.dealValueZar > 0 ? `
+                        <button class="btn btn-xs" data-edit-offer="${esc(c.id)}" title="Click to edit ZAR Offer Value">
+                          <span class="mono font-bold" style="color:var(--sage)">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : 'Set R Offer'}</span> ✎
+                        </button>
+                      ` : `
+                        <span class="text-xs text-muted">Value TBD (Offer stage)</span>
+                      `}
                       <span class="text-xs text-muted">${esc(c.platform)} · ${formatCompact(c.followers)}</span>
                     </div>
+
                     <div class="flex items-center justify-between gap-2 mt-3" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
-                      <span class="text-xs text-muted">${c.listeningEnabled ? '● Listening' : '○ Paused'} · ${c.outboundCount || 0} out</span>
                       <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">3 Replies</button>
+                      ${nextStage ? `
+                        <button class="btn btn-xs btn-primary" data-advance-id="${esc(c.id)}" data-advance-to="${esc(nextStage)}" title="Move to ${esc(nextStage)}">
+                          ${nextStage === 'Offer' ? 'Make Offer →' : `${esc(nextStage.split(' ')[0])} →`}
+                        </button>
+                      ` : `<span class="text-xs text-muted">${c.outboundCount || 0} out</span>`}
                     </div>
                   </div>
                 `).join('') || `<div class="text-xs text-muted" style="text-align:center;padding:18px 6px;border:1px dashed var(--border);border-radius:8px">Drop lead here</div>`}
@@ -187,33 +328,46 @@ export function renderPipeline() {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Company</th>
-              <th>Contact</th>
+              <th>#</th>
+              <th>Company & Contact</th>
               <th>Platform</th>
               <th>Outbounds</th>
-              <th>Deal Value (ZAR)</th>
-              <th>Stage (Quick Move)</th>
+              <th>Stage (Ordered 1→9)</th>
+              <th>Offer Deal Value (ZAR)</th>
               <th>Actions</th>
             </tr>
           </thead>
           <tbody>
-            ${state.contacts.map((c) => `
-              <tr>
-                <td class="font-semibold">${esc(c.company)}</td>
-                <td class="text-sm">${esc(c.name)}</td>
-                <td><span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span></td>
-                <td class="mono text-xs">${c.outboundCount || 0}</td>
-                <td class="mono text-sm font-semibold">${formatZar(c.dealValueZar)}</td>
-                <td>
-                  <select class="select" data-quick-stage="${esc(c.id)}" style="width:170px;padding:5px 8px;font-size:12px">
-                    ${PIPELINE_STAGES.map((st) => `<option value="${esc(st)}" ${c.stage === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}
-                  </select>
-                </td>
-                <td>
-                  <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Open Inbox</button>
-                </td>
-              </tr>
-            `).join('')}
+            ${sortStageCards(state.contacts, sortBy).map((c) => {
+              const stageNum = PIPELINE_STAGES.indexOf(c.stage) + 1;
+              const priced = isStagePriced(c.stage);
+              return `
+                <tr>
+                  <td class="mono text-xs text-muted">${stageNum}</td>
+                  <td>
+                    <div class="font-semibold">${esc(c.company)}</div>
+                    <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
+                  </td>
+                  <td><span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span></td>
+                  <td class="mono text-xs">${c.outboundCount || 0}</td>
+                  <td>
+                    <select class="select" data-quick-stage="${esc(c.id)}" style="width:175px;padding:5px 8px;font-size:12px">
+                      ${PIPELINE_STAGES.map((st, idx) => `<option value="${esc(st)}" ${c.stage === st ? 'selected' : ''}>${idx + 1}. ${esc(st)}</option>`).join('')}
+                    </select>
+                  </td>
+                  <td>
+                    ${priced || c.dealValueZar > 0 ? `
+                      <button class="btn btn-xs" data-edit-offer="${esc(c.id)}">
+                        <span class="mono font-bold">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : 'Set R Offer'}</span> ✎
+                      </button>
+                    ` : `<span class="text-xs text-muted">TBD until Offer</span>`}
+                  </td>
+                  <td>
+                    <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Open Inbox</button>
+                  </td>
+                </tr>
+              `;
+            }).join('')}
           </tbody>
         </table>
       </div>
@@ -226,6 +380,19 @@ export function bindPipeline(root) {
     btn.addEventListener('click', () => store.setUi({ pipelineView: btn.getAttribute('data-pipe-view') }));
   });
 
+  root.querySelector('#pipe-sort')?.addEventListener('change', (e) => {
+    store.setUi({ pipelineSort: e.target.value });
+  });
+
+  root.querySelectorAll('[data-jump-stage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stage = btn.getAttribute('data-jump-stage');
+      const idx = PIPELINE_STAGES.indexOf(stage);
+      const col = root.querySelector(`#col-stage-${idx}`);
+      if (col) col.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+    });
+  });
+
   root.querySelectorAll('[data-pipe-inbox]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -233,11 +400,25 @@ export function bindPipeline(root) {
     });
   });
 
+  root.querySelectorAll('[data-advance-id]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      moveContactToStage(btn.getAttribute('data-advance-id'), btn.getAttribute('data-advance-to'));
+    });
+  });
+
+  root.querySelectorAll('[data-edit-offer]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const c = store.state.contacts.find((x) => x.id === btn.getAttribute('data-edit-offer'));
+      if (c) openSetOfferValueModal(c, c.stage);
+    });
+  });
+
   root.querySelectorAll('[data-quick-stage]').forEach((sel) => {
     sel.addEventListener('change', () => moveContactToStage(sel.getAttribute('data-quick-stage'), sel.value));
   });
 
-  // Native HTML5 Drag-and-Drop across all 9 stages
   let draggedId = null;
   root.querySelectorAll('[data-drag-contact]').forEach((card) => {
     card.addEventListener('dragstart', (e) => {

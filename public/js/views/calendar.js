@@ -1,4 +1,4 @@
-// Meeting Calendar — Month, Week & Agenda views synced with leads (auto-moves lead to "Booked Meeting")
+// Meeting Calendar — Top KPI Score Cards + Refined Month Grid with Selected-Day Panel + Week & Agenda Views
 
 import { esc, formatDate, todayIso } from '../data.js';
 import { icon } from '../icons.js';
@@ -17,14 +17,16 @@ function getMonthGrid(cursorDateStr) {
     const cur = new Date(startDate);
     cur.setDate(startDate.getDate() + i);
     const iso = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+    const dow = (cur.getDay() + 6) % 7; // 5 = Sat, 6 = Sun
     cells.push({
       iso,
       day: cur.getDate(),
       inMonth: cur.getMonth() === month,
+      isWeekend: dow >= 5,
     });
   }
   const monthLabel = firstOfMonth.toLocaleDateString('en-ZA', { month: 'long', year: 'numeric' });
-  return { cells, monthLabel, year, month };
+  return { cells, monthLabel };
 }
 
 function shiftMonth(cursorDateStr, delta) {
@@ -33,7 +35,13 @@ function shiftMonth(cursorDateStr, delta) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 
-export function openNewMeetingModal(preselectContactId = '') {
+function eventChannelClass(channel) {
+  if (channel === 'Google Meet' || channel === 'Zoom') return 'meet';
+  if (channel === 'WhatsApp Call') return '';
+  return 'other';
+}
+
+export function openNewMeetingModal(preselectContactId = '', preselectDate = todayIso()) {
   const contacts = store.state.contacts || [];
   openModal({
     title: 'Schedule Meeting (Auto-syncs Pipeline)',
@@ -46,7 +54,7 @@ export function openNewMeetingModal(preselectContactId = '') {
           </select>
         </div>
         <div class="field span-2"><label>Meeting Title *</label><input class="input" name="title" required placeholder="e.g. Discovery & Growth Strategy Call" /></div>
-        <div class="field"><label>Date *</label><input class="input mono" type="date" name="date" value="${todayIso()}" required /></div>
+        <div class="field"><label>Date *</label><input class="input mono" type="date" name="date" value="${esc(preselectDate || todayIso())}" required /></div>
         <div class="field"><label>Time *</label><input class="input mono" type="time" name="time" value="10:30" required /></div>
         <div class="field"><label>Duration (mins)</label><input class="input mono" type="number" name="durationMin" value="30" /></div>
         <div class="field"><label>Channel</label>
@@ -96,6 +104,7 @@ export function openNewMeetingModal(preselectContactId = '') {
             ...(s.automationLog || []),
           ].slice(0, 30),
         }));
+        store.setUi({ calendarSelectedDate: meeting.date });
         close();
         showToast(shouldPromote ? `Meeting booked & ${contact.company} moved to Booked Meeting!` : 'Meeting scheduled!');
       });
@@ -161,20 +170,31 @@ function openMeetingDetailModal(meetingId) {
 export function renderCalendar() {
   const { state, ui } = store;
   const mode = ui.calendarMode || 'month';
-  const cursor = ui.calendarCursor || todayIso();
+  const today = todayIso();
+  const cursor = ui.calendarCursor || today;
+  const selectedDate = ui.calendarSelectedDate || today;
   const { cells, monthLabel } = getMonthGrid(cursor);
   const meetings = [...state.meetings].sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`));
-  const today = todayIso();
+
+  const scheduledCount = meetings.filter((m) => m.status === 'Scheduled').length;
+  const completedCount = meetings.filter((m) => m.status === 'Completed').length;
+  const weekAhead = new Date(today + 'T12:00:00');
+  weekAhead.setDate(weekAhead.getDate() + 7);
+  const weekAheadIso = weekAhead.toISOString().slice(0, 10);
+  const thisWeekCount = meetings.filter((m) => m.status === 'Scheduled' && m.date >= today && m.date <= weekAheadIso).length;
+  const bookedLeadsCount = state.contacts.filter((c) => c.stage === 'Booked Meeting').length;
+
+  const selectedDayMeetings = meetings.filter((m) => m.date === selectedDate);
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Meeting Calendar</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Discovery calls, proposal walkthroughs & client check-ins · Auto-syncs with your <strong>Booked Meeting</strong> stage.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Click any date on the Month Grid to inspect or quick-book a call — auto-moves leads to <strong>Booked Meeting</strong>.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
         <div class="tabs">
-          <button class="tab-btn ${mode === 'month' ? 'active' : ''}" data-cal-mode="month">Month</button>
+          <button class="tab-btn ${mode === 'month' ? 'active' : ''}" data-cal-mode="month">Month Grid</button>
           <button class="tab-btn ${mode === 'week' ? 'active' : ''}" data-cal-mode="week">Week</button>
           <button class="tab-btn ${mode === 'agenda' ? 'active' : ''}" data-cal-mode="agenda">Agenda</button>
         </div>
@@ -182,31 +202,121 @@ export function renderCalendar() {
       </div>
     </div>
 
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Scheduled Meetings</span><span class="badge badge-sky">Upcoming</span></div>
+        <div class="kpi-value">${scheduledCount}</div>
+        <div class="kpi-meta">${meetings.length} total logged in calendar</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Next 7 Days</span><span class="badge badge-brand">This Week</span></div>
+        <div class="kpi-value">${thisWeekCount}</div>
+        <div class="kpi-meta">Discovery calls & client syncs</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Leads in Booked Stage</span><span class="badge badge-sky">Pipeline</span></div>
+        <div class="kpi-value">${bookedLeadsCount}</div>
+        <div class="kpi-meta">Auto-synced on booking</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Completed Calls</span><span class="badge">Tracked</span></div>
+        <div class="kpi-value">${completedCount}</div>
+        <div class="kpi-meta">Phase 2: Google Calendar sync ready</div>
+      </div>
+    </div>
+
     ${mode === 'month' ? `
-      <div class="card">
-        <div class="card-header">
-          <div class="flex items-center gap-2">
-            <button class="btn btn-sm" id="cal-prev">←</button>
-            <h3 class="card-title" style="min-width:160px;text-align:center">${esc(monthLabel)}</h3>
-            <button class="btn btn-sm" id="cal-next">→</button>
+      <div class="cal-layout">
+        <div class="card card-tight">
+          <div class="card-header" style="margin-bottom:12px">
+            <div class="flex items-center gap-2">
+              <button class="btn btn-sm" id="cal-prev" title="Previous Month">←</button>
+              <h3 class="card-title" style="min-width:155px;text-align:center">${esc(monthLabel)}</h3>
+              <button class="btn btn-sm" id="cal-next" title="Next Month">→</button>
+              <button class="btn btn-xs" id="cal-today">Today</button>
+            </div>
+            <div class="flex items-center gap-2 flex-wrap text-xs">
+              <span class="badge badge-sky">● Meet / Zoom</span>
+              <span class="badge badge-brand">● WhatsApp Call</span>
+              <span class="badge badge-amber">● Other</span>
+            </div>
           </div>
-          <span class="badge">Phase 2: Google Calendar Two-Way Sync Ready</span>
-        </div>
-        <div class="cal-grid">
-          ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => `<div class="cal-day-head">${d}</div>`).join('')}
-          ${cells.map((cell) => {
-            const dayMeetings = meetings.filter((m) => m.date === cell.iso);
-            return `
-              <div class="cal-cell ${cell.inMonth ? '' : 'muted'} ${cell.iso === today ? 'today' : ''}">
-                <div class="mono text-xs ${cell.iso === today ? 'font-bold' : 'text-muted'}">${cell.day}</div>
-                ${dayMeetings.map((m) => `
-                  <div class="cal-event" data-open-meeting="${esc(m.id)}" title="${esc(m.title)}">
-                    <span class="mono">${esc(m.time)}</span> ${esc(m.title)}
+
+          <div class="cal-grid">
+            ${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `
+              <div class="cal-day-head ${i >= 5 ? 'weekend' : ''}">${d}</div>
+            `).join('')}
+            ${cells.map((cell) => {
+              const dayMeetings = meetings.filter((m) => m.date === cell.iso);
+              const isToday = cell.iso === today;
+              const isSelected = cell.iso === selectedDate;
+              return `
+                <div class="cal-cell ${cell.inMonth ? '' : 'muted'} ${cell.isWeekend ? 'weekend' : ''} ${isSelected ? 'selected' : ''}" data-select-date="${cell.iso}">
+                  <div class="cal-cell-top">
+                    <span class="cal-day-num ${isToday ? 'today' : ''}">${cell.day}</span>
+                    <button class="cal-quick-add" data-quick-book="${cell.iso}" title="Book meeting on ${cell.iso}">+</button>
                   </div>
-                `).join('')}
-              </div>
-            `;
-          }).join('')}
+                  ${dayMeetings.slice(0, 3).map((m) => `
+                    <div class="cal-event ${eventChannelClass(m.channel)}" data-open-meeting="${esc(m.id)}" title="${esc(m.time)} · ${esc(m.title)}">
+                      <span class="mono">${esc(m.time)}</span> ${esc(m.title)}
+                    </div>
+                  `).join('')}
+                  ${dayMeetings.length > 3 ? `<div class="text-xs text-muted">+${dayMeetings.length - 3} more</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- Right Sidebar: Selected Day Inspector + Upcoming Queue -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h3 class="card-title">${formatDate(selectedDate)}</h3>
+              <p class="card-subtitle">${selectedDate === today ? 'Today’s schedule' : 'Selected day schedule'}</p>
+            </div>
+            <button class="btn btn-xs btn-primary" data-quick-book="${esc(selectedDate)}">+ Add</button>
+          </div>
+
+          ${selectedDayMeetings.length ? `
+            <div class="flex-col gap-2 mb-4">
+              ${selectedDayMeetings.map((m) => {
+                const c = state.contacts.find((x) => x.id === m.contactId);
+                return `
+                  <div style="padding:11px 12px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border);cursor:pointer" data-open-meeting="${esc(m.id)}">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="mono text-xs font-bold" style="color:var(--sage)">${esc(m.time)} · ${m.durationMin}m</span>
+                      <span class="badge ${m.channel === 'Google Meet' ? 'badge-sky' : 'badge-brand'}" style="font-size:10px">${esc(m.channel)}</span>
+                    </div>
+                    <div class="font-semibold text-sm mt-2">${esc(m.title)}</div>
+                    ${c ? `<div class="text-xs text-muted mt-2">${esc(c.company)} (${esc(c.name)})</div>` : ''}
+                    ${m.notes ? `<div class="text-xs text-secondary mt-2">${esc(m.notes)}</div>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div style="padding:20px 12px;text-align:center;border:1px dashed var(--border);border-radius:10px" class="text-muted text-xs mb-4">
+              No meetings booked on ${formatDate(selectedDate)}.<br />
+              <button class="btn btn-xs btn-primary mt-3" data-quick-book="${esc(selectedDate)}">+ Book on this day</button>
+            </div>
+          `}
+
+          <div style="padding-top:12px;border-top:1px solid var(--border)">
+            <div class="text-xs font-bold uppercase text-muted" style="letter-spacing:0.06em;margin-bottom:8px">Next Upcoming Calls</div>
+            <div class="flex-col gap-2">
+              ${meetings.filter((m) => m.status === 'Scheduled').slice(0, 4).map((m) => `
+                <div class="flex items-center justify-between gap-2 text-xs" style="padding:8px 9px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);cursor:pointer" data-open-meeting="${esc(m.id)}">
+                  <div style="min-width:0">
+                    <div class="font-semibold truncate">${esc(m.title)}</div>
+                    <div class="mono text-muted">${formatDate(m.date)} · ${esc(m.time)}</div>
+                  </div>
+                  <span class="badge" style="font-size:10px">${m.durationMin}m</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
         </div>
       </div>
     ` : mode === 'week' ? `
@@ -224,9 +334,12 @@ export function renderCalendar() {
             const dayMeetings = meetings.filter((m) => m.date === iso);
             return `
               <div class="card card-tight" style="background:var(--bg-subtle)">
-                <div class="font-bold text-sm mb-3">${esc(dayLabel)} ${i === 0 ? '<span class="badge badge-brand">Today</span>' : ''}</div>
+                <div class="flex items-center justify-between mb-3">
+                  <span class="font-bold text-sm">${esc(dayLabel)} ${i === 0 ? '<span class="badge badge-brand">Today</span>' : ''}</span>
+                  <button class="btn btn-xs" data-quick-book="${iso}">+</button>
+                </div>
                 ${dayMeetings.length ? dayMeetings.map((m) => `
-                  <div class="cal-event mb-3" style="white-space:normal;padding:7px 9px" data-open-meeting="${esc(m.id)}">
+                  <div class="cal-event ${eventChannelClass(m.channel)} mb-3" style="white-space:normal;padding:7px 9px" data-open-meeting="${esc(m.id)}">
                     <div class="mono text-xs">${esc(m.time)} · ${m.durationMin}m</div>
                     <div>${esc(m.title)}</div>
                   </div>
@@ -262,7 +375,7 @@ export function bindCalendar(root) {
   if (store.ui.preselectMeetingContactId) {
     const pre = store.ui.preselectMeetingContactId;
     store.ui.preselectMeetingContactId = null;
-    setTimeout(() => openNewMeetingModal(pre), 30);
+    setTimeout(() => openNewMeetingModal(pre, store.ui.calendarSelectedDate || todayIso()), 30);
   }
 
   root.querySelectorAll('[data-cal-mode]').forEach((btn) => {
@@ -274,8 +387,32 @@ export function bindCalendar(root) {
   root.querySelector('#cal-next')?.addEventListener('click', () => {
     store.setUi({ calendarCursor: shiftMonth(store.ui.calendarCursor || todayIso(), 1) });
   });
-  root.querySelector('#cal-new-meeting')?.addEventListener('click', () => openNewMeetingModal());
+  root.querySelector('#cal-today')?.addEventListener('click', () => {
+    const t = todayIso();
+    store.setUi({ calendarCursor: t, calendarSelectedDate: t });
+  });
+  root.querySelector('#cal-new-meeting')?.addEventListener('click', () => {
+    openNewMeetingModal('', store.ui.calendarSelectedDate || todayIso());
+  });
+
+  root.querySelectorAll('[data-select-date]').forEach((cell) => {
+    cell.addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-meeting]') || e.target.closest('[data-quick-book]')) return;
+      store.setUi({ calendarSelectedDate: cell.getAttribute('data-select-date') });
+    });
+  });
+
+  root.querySelectorAll('[data-quick-book]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openNewMeetingModal('', btn.getAttribute('data-quick-book'));
+    });
+  });
+
   root.querySelectorAll('[data-open-meeting]').forEach((el) => {
-    el.addEventListener('click', () => openMeetingDetailModal(el.getAttribute('data-open-meeting')));
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openMeetingDetailModal(el.getAttribute('data-open-meeting'));
+    });
   });
 }

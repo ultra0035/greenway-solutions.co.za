@@ -77,7 +77,7 @@ export function renderAnalytics() {
               <div>
                 <div class="flex justify-between text-xs mb-3" style="margin-bottom:4px">
                   <span class="font-semibold">${esc(s.stage)}</span>
-                  <span class="mono">${s.count} leads · <span class="text-muted">${formatZar(s.valueZar)}</span></span>
+                  <span class="mono">${s.count} leads · <span class="text-muted">${s.valueZar > 0 ? formatZar(s.valueZar) : 'Value set at Offer'}</span></span>
                 </div>
                 <div class="progress-track" style="height:9px">
                   <div class="progress-fill ${s.stage === 'Lost / Ghosted' ? 'red' : s.stage === 'Booked Meeting' || s.stage === 'Offer' ? 'sky' : ''}" style="width:${width}%"></div>

@@ -22,6 +22,13 @@ export function renderContacts() {
     return true;
   });
 
+  const ttCount = all.filter((c) => c.platform === 'TikTok').length;
+  const fbCount = all.filter((c) => c.platform === 'Facebook').length;
+  const noWebCount = all.filter((c) => !c.website || !c.website.trim()).length;
+  const listenCount = all.filter((c) => c.listeningEnabled).length;
+  const listenPct = all.length ? Math.round((listenCount / all.length) * 100) : 0;
+  const hotCount = all.filter((c) => c.heatScore === 'Hot').length;
+
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
@@ -31,6 +38,30 @@ export function renderContacts() {
       <div class="flex gap-2 flex-wrap">
         <button class="btn" id="contacts-export-csv">${icon('download')} Export CSV</button>
         <button class="btn btn-primary" id="contacts-add-btn">${icon('plus')} Add Contact</button>
+      </div>
+    </div>
+
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Total Contacts</span><span class="badge badge-brand">${hotCount} Hot</span></div>
+        <div class="kpi-value">${all.length}</div>
+        <div class="kpi-meta">Showing ${filtered.length} matching current filters</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Platform Split</span><span class="badge badge-sky">Lead Sorter</span></div>
+        <div class="kpi-value">${ttCount} <span class="text-muted" style="font-size:14px">TT</span> / ${fbCount} <span class="text-muted" style="font-size:14px">FB</span></div>
+        <div class="kpi-meta">TikTok vs. Facebook business profiles</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>No-Website Leads</span><span class="badge badge-amber">Opportunity</span></div>
+        <div class="kpi-value">${noWebCount}</div>
+        <div class="kpi-meta">Prime targets with zero web presence</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Listener Watch Active</span><span class="badge badge-brand">${listenPct}%</span></div>
+        <div class="kpi-value">${listenCount}</div>
+        <div class="kpi-meta">Tracking outbound & inbound events</div>
       </div>
     </div>
 
@@ -61,7 +92,7 @@ export function renderContacts() {
             <th>Website</th>
             <th>Save Date</th>
             <th>Pipeline Stage</th>
-            <th>Deal (ZAR)</th>
+            <th>Offer Value (ZAR)</th>
             <th>Listener</th>
             <th>Actions</th>
           </tr>
@@ -89,7 +120,7 @@ export function renderContacts() {
               </td>
               <td class="mono text-xs">${esc(c.saveDate)}</td>
               <td><span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span></td>
-              <td class="mono text-xs font-semibold">${formatZar(c.dealValueZar)}</td>
+              <td class="mono text-xs font-semibold">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : '<span class="text-muted" style="font-weight:400">TBD (Offer)</span>'}</td>
               <td>
                 <button class="btn btn-xs ${c.listeningEnabled ? 'btn-primary' : ''}" data-toggle-listen="${esc(c.id)}">
                   ${c.listeningEnabled ? 'ON' : 'OFF'}
@@ -121,11 +152,10 @@ function openAddContactModal() {
         </div>
         <div class="field"><label>Phone (WhatsApp)</label><input class="input mono" name="phone" placeholder="+27 82 000 0000" /></div>
         <div class="field"><label>Email</label><input class="input" name="email" placeholder="name@company.co.za" /></div>
-        <div class="field"><label>Website Link</label><input class="input" name="website" placeholder="https://..." /></div>
-        <div class="field"><label>Estimated Deal Value (ZAR)</label><input class="input mono" type="number" name="dealValueZar" value="25000" /></div>
+        <div class="field span-2"><label>Website Link</label><input class="input" name="website" placeholder="https://... (leave blank if no website)" /></div>
         <div class="field"><label>Followers</label><input class="input mono" type="number" name="followers" value="0" /></div>
         <div class="field"><label>Likes</label><input class="input mono" type="number" name="likes" value="0" /></div>
-        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key profile observations, pain points, opportunities..."></textarea></div>
+        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key profile observations, pain points, opportunities... (Offer deal value will be set when lead reaches Offer stage)"></textarea></div>
       </form>
     `,
     footerHtml: `<button class="btn" id="ac-cancel">Cancel</button><button class="btn btn-primary" id="ac-save">Save Contact & Start Listening</button>`,
@@ -144,7 +174,7 @@ function openAddContactModal() {
           phone: String(fd.get('phone') || '').trim(),
           email: String(fd.get('email') || '').trim(),
           website: String(fd.get('website') || '').trim(),
-          dealValueZar: Number(fd.get('dealValueZar')) || 25000,
+          dealValueZar: 0,
           followers: Number(fd.get('followers')) || 0,
           likes: Number(fd.get('likes')) || 0,
           extractedInfo: String(fd.get('extractedInfo') || '').trim(),
@@ -154,6 +184,8 @@ function openAddContactModal() {
           stage: '1st Outreach',
           outboundCount: 0,
           unreadCount: 0,
+          unreadWhatsapp: 0,
+          unreadEmail: 0,
           notes: '',
         };
         const scored = scoreLead(draft);

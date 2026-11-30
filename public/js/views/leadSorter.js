@@ -57,11 +57,16 @@ async function runExtractionBatch(rawInputs) {
 
 export function renderLeadSorter() {
   const queue = store.state.leadSorterQueue || [];
+  const contacts = store.state.contacts || [];
   const tab = store.ui.leadSorterTab || 'screenshots';
   const cleanCount = queue.filter((q) => !q.isDuplicate).length;
   const dupCount = queue.filter((q) => q.isDuplicate).length;
   const hotCount = queue.filter((q) => q.heatScore === 'Hot').length;
   const selectedCount = queue.filter((q) => q.selected).length;
+  const noWebQueue = queue.filter((q) => !q.website).length;
+  const listeningCount = contacts.filter((c) => c.listeningEnabled).length;
+  const ttSaved = contacts.filter((c) => c.platform === 'TikTok').length;
+  const fbSaved = contacts.filter((c) => c.platform === 'Facebook').length;
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
@@ -72,6 +77,30 @@ export function renderLeadSorter() {
       <div class="tabs">
         <button class="tab-btn ${tab === 'screenshots' ? 'active' : ''}" data-ls-tab="screenshots">Screenshot Batch (100+)</button>
         <button class="tab-btn ${tab === 'scraper' ? 'active' : ''}" data-ls-tab="scraper">Profile URL Intake</button>
+      </div>
+    </div>
+
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Staged in Queue</span><span class="badge badge-brand">${cleanCount} clean</span></div>
+        <div class="kpi-value">${queue.length}</div>
+        <div class="kpi-meta">${dupCount} duplicate(s) auto-flagged</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Hot Opportunities</span><span class="badge badge-amber">High Signal</span></div>
+        <div class="kpi-value">${hotCount}</div>
+        <div class="kpi-meta">${noWebQueue} without a website in queue</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Total Saved Contacts</span><span class="badge badge-sky">CRM</span></div>
+        <div class="kpi-value">${contacts.length}</div>
+        <div class="kpi-meta">${ttSaved} TikTok · ${fbSaved} Facebook</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Active Listeners</span><span class="badge badge-brand">Read-Only</span></div>
+        <div class="kpi-value">${listeningCount}</div>
+        <div class="kpi-meta">Auto-armed when leads are saved</div>
       </div>
     </div>
 
@@ -439,9 +468,11 @@ export function bindLeadSorter(root) {
       listeningEnabled: autoListen,
       listeningChannels: { whatsapp: true, email: true },
       stage: '1st Outreach',
-      dealValueZar: lead.dealValueZar || 25000,
+      dealValueZar: 0,
       outboundCount: 0,
       unreadCount: 0,
+      unreadWhatsapp: 0,
+      unreadEmail: 0,
       sourceScreenshotName: lead.sourceScreenshotName,
       notes: lead.extractedInfo,
     }));

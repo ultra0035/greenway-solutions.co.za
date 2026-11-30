@@ -121,7 +121,7 @@ export function extractLeadsFromBatch(inputs, existingContacts = [], startOffset
       extractedInfo: base.extractedInfo,
       saveDate,
       confidence: 88 + (idx % 11),
-      dealValueZar: !base.website ? 28000 : 22000,
+      dealValueZar: 0, // Deal value is only set once the lead reaches Offer stage
       selected: true,
     };
 
@@ -141,9 +141,10 @@ export function extractLeadsFromBatch(inputs, existingContacts = [], startOffset
 
 /**
  * 3-Reply AI Copilot: Prepares 3 copy-ready manual outreach/reply templates tailored to the contact's
- * extracted TikTok/Facebook profile data, current pipeline stage, and last inbound message.
+ * extracted TikTok/Facebook profile data, current pipeline stage, channel (WhatsApp vs Hostking Email),
+ * and last inbound message on that channel.
  */
-export function generateThreeReplies(contact, contactMessages = [], variationSeed = 0) {
+export function generateThreeReplies(contact, contactMessages = [], variationSeed = 0, channel = 'whatsapp') {
   if (!contact) return [];
   const firstName = (contact.name || 'there').split(' ')[0];
   const company = contact.company || 'your business';
@@ -151,17 +152,73 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
   const followersTxt = contact.followers ? `${formatCompact(contact.followers)} followers` : 'strong reach';
   const noWeb = !contact.website || !contact.website.trim();
 
-  const lastInbound = [...contactMessages].reverse().find((m) => m.direction === 'inbound');
+  const chMsgs = contactMessages.filter((m) => !channel || m.channel === channel);
+  const lastInbound = [...chMsgs].reverse().find((m) => m.direction === 'inbound');
   const alt = variationSeed % 2 === 1;
 
-  // Context 1: Lead has replied — craft 3 contextual response options
+  if (channel === 'email') {
+    if (lastInbound) {
+      return [
+        {
+          id: 'em_direct',
+          label: '1 · Direct Proposal Follow-Up',
+          tone: 'Concise Hostking email',
+          subject: `Re: ${company} — Timeline & Next Steps (Greenway Solutions)`,
+          body: alt
+            ? `Hi ${firstName},\n\nThanks for getting back to me! Most engagements for businesses like ${company} take 2–3 weeks with a clear fixed ZAR scope.\n\nWould tomorrow at 10:30 or 14:00 SAST work for a 15-minute Google Meet to walk through it?\n\nBest regards,\nFounder · Greenway Solutions\nBringing ideas to life`
+            : `Hi ${firstName},\n\nGreat hearing from you. I’d love to walk you through the exact scope, timeline, and ZAR options for ${company} so you have full clarity.\n\nLet me know a 15-minute slot that suits you this week and I’ll send a calendar invite.\n\nWarm regards,\nFounder · Greenway Solutions`,
+        },
+        {
+          id: 'em_value',
+          label: '2 · Detailed Scope Breakdown',
+          tone: 'Executive email',
+          subject: `${company} × Greenway Solutions — 3-Step Growth Breakdown`,
+          body: `Hi ${firstName},\n\nFollowing up on your email — looking at ${company}’s ${followersTxt} on ${platform}, here are the 3 immediate wins we’d prioritize:\n1. Capture profile traffic directly into a clean conversion flow\n2. Automate inquiry routing & follow-ups\n3. Give your team live performance visibility\n\nHappy to jump on a quick call whenever you and your partner are ready.\n\nKind regards,\nFounder · Greenway Solutions`,
+        },
+        {
+          id: 'em_soft',
+          label: '3 · Low-Friction Check-In',
+          tone: 'Zero-pressure email',
+          subject: `Quick check-in — ${company}`,
+          body: `Hi ${firstName},\n\nNo rush at all on your side — just checking if you had any questions on the breakdown I sent for ${company}, or if you’d like me to adjust any part of the scope.\n\nBest,\nFounder · Greenway Solutions`,
+        },
+      ];
+    }
+
+    return [
+      {
+        id: 'em_intro',
+        label: '1 · Founder Intro Email',
+        tone: 'Hostking cold outreach',
+        subject: `Quick idea for ${company} (${platform} growth)`,
+        body: noWeb
+          ? `Hi ${firstName},\n\nI’m the founder of Greenway Solutions (we help growing South African businesses bring digital systems and ideas to life).\n\nI came across ${company} on ${platform} (${followersTxt} — impressive traction!) and noticed you don’t have a dedicated website/booking flow capturing that demand yet.\n\nMind if I send a short 2-minute breakdown of how we could turn those profile views into booked clients?\n\nBest regards,\nFounder · Greenway Solutions`
+          : `Hi ${firstName},\n\nFounder of Greenway Solutions here. I came across ${company} on ${platform} (${followersTxt}) and reviewed your current site flow.\n\nSpotted two quick conversion improvements that could lift qualified inquiries without spending more on ads. Open to me sending them over?\n\nKind regards,\nFounder · Greenway Solutions`,
+      },
+      {
+        id: 'em_followup',
+        label: '2 · Value Follow-Up Email',
+        tone: '2nd / 3rd email touch',
+        subject: `Re: Quick idea for ${company}`,
+        body: `Hi ${firstName},\n\nJust floating this back to the top of your inbox in case it was a busy week at ${company}. Happy to share the 1-page breakdown whenever suits you.\n\nBest,\nFounder · Greenway Solutions`,
+      },
+      {
+        id: 'em_close',
+        label: '3 · Polite Close-the-Loop',
+        tone: 'Respectful final touch',
+        subject: `Should I close the loop for ${company}?`,
+        body: `Hi ${firstName},\n\nI don’t want to crowd your inbox — should I close the loop on ${company} for now, or is this something you’d like to revisit next month?\n\nAll the best,\nFounder · Greenway Solutions`,
+      },
+    ];
+  }
+
+  // WhatsApp Channel Replies
   if (lastInbound) {
     return [
       {
         id: 'rep_direct',
         label: '1 · Short & Direct',
         tone: 'Fast WhatsApp reply',
-        channelHint: 'WhatsApp',
         body: alt
           ? `Awesome ${firstName} — quick answer: most builds take 2–3 weeks, and ongoing monthly support is optional. Want to jump on a 12-min call tomorrow to map it out for ${company}?`
           : `Appreciate the reply ${firstName}! Typical turnaround for ${company} is 2–3 weeks with a clear fixed ZAR scope (no surprises). Free for a quick 15-min call tomorrow at 10:30 or 14:00?`,
@@ -169,8 +226,7 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
       {
         id: 'rep_value',
         label: '2 · Value / Proof Hook',
-        tone: 'Consultative',
-        channelHint: 'WhatsApp or Email',
+        tone: 'Consultative WhatsApp',
         body: alt
           ? `Hey ${firstName}, put together a quick 3-step breakdown for ${company} covering the exact bottleneck we noticed on ${platform}. Happy to walk you through the numbers & timeline live — does Thursday morning work?`
           : `Hi ${firstName}, based on ${company}’s ${followersTxt} on ${platform}, the quickest win is turning profile visitors into qualified inquiries automatically. I can show you the exact roadmap + pricing tiers on a 15-min Google Meet — what slot suits you?`,
@@ -178,8 +234,7 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
       {
         id: 'rep_soft',
         label: '3 · Low-Friction Next Step',
-        tone: 'Zero-pressure',
-        channelHint: 'WhatsApp',
+        tone: 'Zero-pressure WhatsApp',
         body: alt
           ? `Totally hear you ${firstName} — no rush at all. I can drop a 2-minute voice note or 1-page summary here first so you can look over it in your own time. Which do you prefer?`
           : `No pressure at all ${firstName} — would it help if I send a 1-page scope with rough timelines for ${company} right here first, then we only hop on a call if it makes sense?`,
@@ -187,14 +242,12 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
     ];
   }
 
-  // Context 2: Outbound follow-up (2nd / 3rd outreach)
   if ((contact.outboundCount || 0) >= 1) {
     return [
       {
         id: 'rep_direct',
         label: '1 · Short Bump',
-        tone: '2nd / 3rd touch',
-        channelHint: 'WhatsApp',
+        tone: '2nd / 3rd WhatsApp touch',
         body: alt
           ? `Hey ${firstName} — just bumping this up in case it got buried during a busy week at ${company}. Worth a quick look?`
           : `Hey ${firstName}, quick follow-up on my note about ${company}’s ${platform} traffic — still keen for me to send that 60-sec breakdown?`,
@@ -203,7 +256,6 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
         id: 'rep_value',
         label: '2 · Specific Observation',
         tone: 'High-reply angle',
-        channelHint: 'WhatsApp or Email',
         body: noWeb
           ? `Hi ${firstName}, checked ${company} on ${platform} again (${followersTxt}!) — you’re sitting on serious demand without a dedicated website/order hub capturing those leads. At Greenway Solutions we help founders bring that live in under 3 weeks. Open to a quick chat?`
           : `Hi ${firstName}, looked closely at ${company}’s ${platform} → website flow. One small friction fix could noticeably lift booked inquiries without spending an extra rand on ads. Mind if I share the 2 ideas?`,
@@ -212,19 +264,16 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
         id: 'rep_soft',
         label: '3 · Polite Close-the-Loop',
         tone: 'Respectful 3rd touch',
-        channelHint: 'WhatsApp or Email',
-        body: `Hi ${firstName}, don’t want to spam your inbox — should I close the loop on ${company} for now, or is this something on your radar for next month?`,
+        body: `Hi ${firstName}, don’t want to spam your WhatsApp — should I close the loop on ${company} for now, or is this something on your radar for next month?`,
       },
     ];
   }
 
-  // Context 3: Fresh lead from Lead Sorter (1st Outreach)
   return [
     {
       id: 'rep_direct',
       label: '1 · Direct Opener',
       tone: 'High open-rate WhatsApp',
-      channelHint: 'WhatsApp',
       body: noWeb
         ? `Hey ${firstName}! Came across ${company} on ${platform} — love the traction (${followersTxt}). Noticed you don’t have a dedicated website/booking link up yet; are you handling all client inquiries manually in DMs right now?`
         : `Hey ${firstName}! Came across ${company} on ${platform} (${followersTxt} — super solid). Quick question: are you happy with how many of those viewers actually convert into booked clients on your site?`,
@@ -233,14 +282,12 @@ export function generateThreeReplies(contact, contactMessages = [], variationSee
       id: 'rep_value',
       label: '2 · Founder-to-Founder Value',
       tone: 'Greenway Solutions intro',
-      channelHint: 'Email or WhatsApp',
       body: `Hi ${firstName}, founder of Greenway Solutions here (bringing ideas to life for growing SA businesses). Spotted ${company} on ${platform} and noticed a quick opportunity around ${contact.industry || 'your customer journey'}. Mind if I send over 2 tailored ideas — zero pitch?`,
     },
     {
       id: 'rep_soft',
       label: '3 · Ultra-Short Curiosity',
       tone: '1-sentence opener',
-      channelHint: 'WhatsApp',
       body: `Hey ${firstName} — quick question about ${company}’s ${platform} growth, do you handle new client bookings yourself or does someone on your team manage them?`,
     },
   ];
@@ -262,7 +309,8 @@ export function applyListenerEvent(state, { contactId, channel = 'whatsapp', dir
   const now = new Date().toISOString();
   let nextStage = contact.stage;
   let nextOutboundCount = contact.outboundCount || 0;
-  let nextUnread = contact.unreadCount || 0;
+  let nextUnreadWa = contact.unreadWhatsapp ?? (channel === 'whatsapp' ? contact.unreadCount || 0 : 0);
+  let nextUnreadEmail = contact.unreadEmail ?? 0;
   let automationNote = '';
 
   const earlyOutreachStages = new Set(['1st Outreach', '2nd Outreach', '3rd Outreach']);
@@ -282,9 +330,12 @@ export function applyListenerEvent(state, { contactId, channel = 'whatsapp', dir
       automationNote = `Listener logged ${channel === 'whatsapp' ? 'WhatsApp' : 'Hostking Email'} outbound on timeline`;
     }
   } else {
-    nextUnread += 1;
+    if (channel === 'email') nextUnreadEmail += 1;
+    else nextUnreadWa += 1;
     automationNote = `Inbound ${channel === 'whatsapp' ? 'WhatsApp' : 'Hostking Email'} reply detected → 3 new replies prepared`;
   }
+
+  const nextUnread = nextUnreadWa + nextUnreadEmail;
 
   const newMessage = {
     id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -305,6 +356,8 @@ export function applyListenerEvent(state, { contactId, channel = 'whatsapp', dir
           stage: nextStage,
           outboundCount: nextOutboundCount,
           unreadCount: nextUnread,
+          unreadWhatsapp: nextUnreadWa,
+          unreadEmail: nextUnreadEmail,
           lastContactedAt: direction === 'outbound' ? now : c.lastContactedAt,
           lastReplyAt: direction === 'inbound' ? now : c.lastReplyAt,
         }
@@ -353,8 +406,17 @@ export function computeAnalytics(state) {
     };
   });
 
+  // Active priced pipeline: deals that have reached Offer or Booked Meeting (or explicitly priced open deals)
   const activePipelineZar = contacts
     .filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted')
+    .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+
+  const offerStageZar = contacts
+    .filter((c) => c.stage === 'Offer' || c.stage === 'Booked Meeting')
+    .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+
+  const wonRevenueZar = contacts
+    .filter((c) => c.stage === 'Won')
     .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
 
   const wonCount = contacts.filter((c) => c.stage === 'Won').length;
@@ -418,9 +480,14 @@ export function computeAnalytics(state) {
   const vatThresholdPct = Math.min(100, Math.round((collectedZar / SA_VAT_THRESHOLD_ZAR) * 1000) / 10);
   const monthlyRevenue = [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month));
 
+  const whatsappUnread = contacts.reduce((s, c) => s + (c.unreadWhatsapp ?? c.unreadCount ?? 0), 0);
+  const emailUnread = contacts.reduce((s, c) => s + (c.unreadEmail ?? 0), 0);
+
   return {
     stageCounts,
     activePipelineZar,
+    offerStageZar,
+    wonRevenueZar,
     wonCount,
     winRatePct,
     channelStats,
@@ -432,7 +499,9 @@ export function computeAnalytics(state) {
     vatThresholdPct,
     vatRemainingZar: Math.max(0, SA_VAT_THRESHOLD_ZAR - collectedZar),
     monthlyRevenue,
-    unreadTotal: contacts.reduce((s, c) => s + (c.unreadCount || 0), 0),
+    whatsappUnread,
+    emailUnread,
+    unreadTotal: whatsappUnread + emailUnread,
     listeningCount: contacts.filter((c) => c.listeningEnabled).length,
   };
 }

@@ -31,6 +31,14 @@ export function renderClients() {
   const tab = ui.clientsTab || 'current';
   const currentProjects = state.projects.filter((p) => p.status === 'Current');
   const oldProjects = state.projects.filter((p) => p.status === 'Old');
+  const activeBudgetZar = currentProjects.reduce((s, p) => s + (Number(p.budgetZar) || 0), 0);
+  const totalTrackedHours = (state.projects.reduce((s, p) => s + getProjectTotalSeconds(p), 0) / 3600).toFixed(1);
+  const avgProgress = currentProjects.length
+    ? Math.round(currentProjects.reduce((s, p) => s + getProjectProgress(p), 0) / currentProjects.length)
+    : 0;
+  const activeRetainersMrr = state.retainers
+    .filter((r) => r.status === 'Active')
+    .reduce((s, r) => s + (Number(r.monthlyFeeZar) || 0), 0);
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
@@ -41,6 +49,30 @@ export function renderClients() {
       <div class="flex items-center gap-2 flex-wrap">
         <button class="btn" id="pm-new-client">${icon('plus')} New Client</button>
         <button class="btn btn-primary" id="pm-new-project">${icon('plus')} New Project</button>
+      </div>
+    </div>
+
+    <!-- Top KPI Metric Score Cards -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Current Projects</span><span class="badge badge-brand">${avgProgress}% avg</span></div>
+        <div class="kpi-value">${currentProjects.length}</div>
+        <div class="kpi-meta">${oldProjects.length} completed & archived in Old Projects</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Active Project Value</span><span class="badge badge-sky">ZAR</span></div>
+        <div class="kpi-value">${formatZar(activeBudgetZar)}</div>
+        <div class="kpi-meta">${state.clients.length} total clients on roster</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Monthly Retainers</span><span class="badge badge-brand">Recurring</span></div>
+        <div class="kpi-value">${formatZar(activeRetainersMrr)}<span class="text-xs text-muted">/mo</span></div>
+        <div class="kpi-meta">${state.retainers.filter((r) => r.status === 'Active').length} active retainers</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Total Tracked Time</span><span class="badge">Timer</span></div>
+        <div class="kpi-value">${totalTrackedHours}h</div>
+        <div class="kpi-meta">Logged across all client projects</div>
       </div>
     </div>
 
