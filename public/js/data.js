@@ -77,6 +77,28 @@ export function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
+export function addDaysIso(days = 14) {
+  const d = new Date();
+  d.setDate(d.getDate() + Number(days || 0));
+  return d.toISOString().slice(0, 10);
+}
+
+export function calculateQuoteTotals(quote) {
+  const items = Array.isArray(quote?.items) ? quote.items : [];
+  let onceOffZar = 0;
+  let monthlyZar = 0;
+  for (const item of items) {
+    const lineTotal = (Number(item.quantity) || 0) * (Number(item.unitPriceZar) || 0);
+    if (item.billingCycle === 'monthly') monthlyZar += lineTotal;
+    else onceOffZar += lineTotal;
+  }
+  return {
+    onceOffZar,
+    monthlyZar,
+    grandTotalZar: onceOffZar + monthlyZar,
+  };
+}
+
 export function stageBadgeClass(stage) {
   switch (stage) {
     case 'Won':
@@ -152,6 +174,7 @@ export function createEmptyState() {
       branchCode: '',
       accountType: 'Business Cheque',
       invoicePrefix: 'GW-2026-',
+      quotePrefix: 'QT-2026-',
       taxNotice: 'Non-VAT Registered Vendor (Turnover under R1,000,000 threshold — No VAT charged)',
     },
     supabase: {
@@ -159,6 +182,8 @@ export function createEmptyState() {
       anonKey: '',
       lastSyncedAt: null,
       connected: false,
+      lastError: '',
+      lastSyncSummary: '',
     },
     contacts: [],
     messages: [],
@@ -166,6 +191,7 @@ export function createEmptyState() {
     clients: [],
     projects: [],
     invoices: [],
+    quotes: [],
     leadSorterQueue: [],
     automationLog: [],
   };

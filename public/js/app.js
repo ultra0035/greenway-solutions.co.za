@@ -24,7 +24,7 @@ const ROUTE_META = {
   pipeline: { title: 'Outreach Pipeline', sub: 'Manual 9-stage Kanban & Offer-stage ZAR pricing', render: renderPipeline, bind: bindPipeline },
   calendar: { title: 'Meeting Calendar', sub: 'Month Grid, Week & Agenda synced to Booked Meeting', render: renderCalendar, bind: bindCalendar },
   clients: { title: 'Clients & PM Suite', sub: 'Once-Off Staged Projects, Monthly Retainers, Kanban & Portals', render: renderClients, bind: bindClients },
-  finance: { title: 'Retainers & Invoices', sub: 'ZAR Non-VAT Invoice Maker & Payments', render: renderFinance, bind: bindFinance },
+  finance: { title: 'Quotes, Retainers & Invoices', sub: 'Client Pricing Quotes, ZAR Non-VAT Invoices & Monthly Retainers', render: renderFinance, bind: bindFinance },
   analytics: { title: 'Analytics', sub: 'Funnel conversion, channel rates & R1M VAT tracker', render: renderAnalytics, bind: bindAnalytics },
   settings: { title: 'Supabase & Brand', sub: 'Database connection, SA EFT banking & backups', render: renderSettings, bind: bindSettings },
 };
@@ -70,7 +70,8 @@ function renderApp() {
   const stats = computeAnalytics(state);
   const queuedLeads = (state.leadSorterQueue || []).length;
   const activeProjects = state.projects.filter((p) => p.status === 'Current').length;
-  const sbLive = Boolean(state.supabase?.connected && state.supabase?.url);
+  const sbError = Boolean(ui.syncError || state.supabase?.lastError);
+  const sbLive = Boolean(state.supabase?.connected && state.supabase?.url && !sbError);
 
   const navGroups = [
     {
@@ -91,7 +92,7 @@ function renderApp() {
       label: 'Delivery & Finance',
       items: [
         { id: 'clients', label: 'Clients & Projects', icon: 'briefcase', badge: activeProjects || null, subtle: true },
-        { id: 'finance', label: 'Retainers & Invoices', icon: 'receipt' },
+        { id: 'finance', label: 'Quotes & Invoices', icon: 'receipt' },
         { id: 'analytics', label: 'Analytics', icon: 'chart' },
       ],
     },
@@ -103,13 +104,16 @@ function renderApp() {
 
   appEl.innerHTML = `
     <div class="bos-shell">
+      <div class="sidebar-backdrop ${ui.mobileMenuOpen ? 'open' : ''}" id="bos-sidebar-backdrop" aria-hidden="true"></div>
+
       <aside class="bos-sidebar ${ui.mobileMenuOpen ? 'open' : ''}">
         <div class="brand-header">
           <div class="brand-mark">${GREENWAY_LOGO_SVG}</div>
-          <div style="min-width:0">
+          <div style="min-width:0;flex:1">
             <div class="brand-name truncate">${esc(state.company.name)}</div>
             <div class="brand-tag truncate">${esc(state.company.tagline)}</div>
           </div>
+          <button class="sidebar-close-btn" id="bos-sidebar-close" aria-label="Close navigation">✕</button>
         </div>
 
         <nav class="nav-scroll" aria-label="BOS Navigation">
@@ -128,10 +132,10 @@ function renderApp() {
         </nav>
 
         <div class="sidebar-footer">
-          <div class="listener-pill" style="width:100%;justify-content:center">
-            <span class="listener-dot"></span>
-            <span>${sbLive ? 'Supabase Connected' : 'Local Mode · Connect DB'}</span>
-          </div>
+          <button class="listener-pill" data-nav="settings" style="width:100%;justify-content:center;cursor:pointer;${sbError ? 'border-color:var(--red);color:var(--red);background:var(--red-soft)' : ''}">
+            <span class="listener-dot" style="${sbError ? 'background:var(--red);box-shadow:none' : ''}"></span>
+            <span>${sbError ? 'Sync Error · View' : sbLive ? 'Supabase Connected' : 'Local Mode · Connect DB'}</span>
+          </button>
           <div class="text-xs text-muted mt-2" style="text-align:center">BOS v3 Production · ZAR Non-VAT</div>
         </div>
       </aside>
@@ -162,6 +166,31 @@ function renderApp() {
           ${meta.render()}
         </main>
       </div>
+
+      <!-- Mobile-Only Bottom Quick Navigation Bar (hidden on desktop/tablet > 640px) -->
+      <nav class="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
+        <button class="mobile-tab ${routeKey === 'overview' ? 'active' : ''}" data-nav="overview">
+          ${icon('home', 18)}
+          <span>Home</span>
+        </button>
+        <button class="mobile-tab ${routeKey === 'inbox' ? 'active' : ''}" data-nav="inbox">
+          ${icon('inbox', 18)}
+          <span>Outreach</span>
+          ${stats.unsentCount ? `<span class="mobile-tab-dot">${stats.unsentCount}</span>` : ''}
+        </button>
+        <button class="mobile-tab ${routeKey === 'pipeline' ? 'active' : ''}" data-nav="pipeline">
+          ${icon('kanban', 18)}
+          <span>Pipeline</span>
+        </button>
+        <button class="mobile-tab ${routeKey === 'calendar' ? 'active' : ''}" data-nav="calendar">
+          ${icon('calendar', 18)}
+          <span>Calendar</span>
+        </button>
+        <button class="mobile-tab ${routeKey === 'clients' ? 'active' : ''}" data-nav="clients">
+          ${icon('briefcase', 18)}
+          <span>Projects</span>
+        </button>
+      </nav>
     </div>
   `;
 
@@ -174,6 +203,14 @@ function renderApp() {
 
   appEl.querySelector('#bos-menu-toggle')?.addEventListener('click', () => {
     store.setUi({ mobileMenuOpen: !store.ui.mobileMenuOpen });
+  });
+
+  appEl.querySelector('#bos-sidebar-backdrop')?.addEventListener('click', () => {
+    store.setUi({ mobileMenuOpen: false });
+  });
+
+  appEl.querySelector('#bos-sidebar-close')?.addEventListener('click', () => {
+    store.setUi({ mobileMenuOpen: false });
   });
 
   appEl.querySelector('#bos-theme-btn')?.addEventListener('click', () => {

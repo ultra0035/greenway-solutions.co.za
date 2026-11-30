@@ -1,11 +1,23 @@
 // Greenway Solutions BOS Production Store
-// Zero demo data + LocalStorage instant cache + Live Supabase PostgreSQL Sync + Automatic 4-Day Follow-Up Check
+// Zero demo data + LocalStorage instant cache + Live Supabase PostgreSQL Sync (Snapshot + Normalized Tables) + 4-Day Follow-Up Engine
 
 import { createEmptyState, todayIso } from './data.js';
 import { runFourDayFollowUpCheck } from './engine.js';
 import { loadWorkspaceFromSupabase, saveWorkspaceToSupabase } from './supabaseClient.js';
 
 const STORAGE_KEY = 'greenway_bos_prod_v3';
+
+function countWorkspaceRecords(s) {
+  if (!s) return 0;
+  return (
+    (s.contacts?.length || 0) +
+    (s.clients?.length || 0) +
+    (s.projects?.length || 0) +
+    (s.invoices?.length || 0) +
+    (s.quotes?.length || 0) +
+    (s.meetings?.length || 0)
+  );
+}
 
 class BosStore {
   constructor() {
@@ -18,6 +30,7 @@ class BosStore {
     }
 
     this.listeners = new Set();
+    this.lastToastedSyncError = '';
     this.ui = {
       route: 'overview',
       selectedProjectId: null,
@@ -34,9 +47,14 @@ class BosStore {
       clientsTab: 'current',
       financeTab: 'invoices',
       selectedInvoiceId: this.state.invoices[this.state.invoices.length - 1]?.id || null,
+      selectedQuoteId: (this.state.quotes || [])[(this.state.quotes || []).length - 1]?.id || null,
       leadSorterTab: 'screenshots',
       mobileMenuOpen: false,
       activeTimer: null,
+      syncState: this.state.supabase?.lastError ? 'error' : this.state.supabase?.connected ? 'synced' : 'idle',
+      syncError: this.state.supabase?.lastError || '',
+      syncWarning: '',
+      syncSummary: this.state.supabase?.lastSyncSummary || '',
     };
     this.saveTimer = null;
   }
@@ -47,7 +65,14 @@ class BosStore {
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.contacts)) {
-          return { ...createEmptyState(), ...parsed };
+          const base = createEmptyState();
+          return {
+            ...base,
+            ...parsed,
+            company: { ...base.company, ...(parsed.company || {}) },
+            supabase: { ...base.supabase, ...(parsed.supabase || {}) },
+            quotes: Array.isArray(parsed.quotes) ? parsed.quotes : [],
+          };
         }
       }
     } catch {
@@ -58,20 +83,102 @@ class BosStore {
 
   async hydrateRemote() {
     const sb = this.state.supabase;
-    if (sb?.url && sb?.anonKey) {
-      const remote = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
-      if (remote) {
-        const merged = {
-          ...createEmptyState(),
-          ...remote,
-          supabase: { ...sb, connected: true, lastSyncedAt: new Date().toISOString() },
-        };
-        const check = runFourDayFollowUpCheck(merged);
-        this.state = check.state;
-        this.persistLocalOnly();
-        this.emit();
-      }
+    if (!sb?.url || !sb?.anonKey) return;
+
+    const localCount = countWorkspaceRecords(this.state);
+    const res = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
+
+    if (!res.ok) {
+      this.ui.syncState = 'error';
+      this.ui.syncError = res.error;
+      this.state = {
+        ...this.state,
+        supabase: { ...this.state.supabase, connected: false, lastError: res.error },
+      };
+      this.persistLocalOnly();
+      this.emit();
+      return;
     }
+
+    const remoteCount = countWorkspaceRecords(res.state);
+
+    // Protect local work: if local has records and remote snapshot is empty/missing, push local up!
+    if ((!res.state || remoteCount === 0) && localCount > 0) {
+      await this.syncNow({ quiet: true });
+      return;
+    }
+
+    if (res.state) {
+      const base = createEmptyState();
+      const merged = {
+        ...base,
+        ...res.state,
+        company: { ...base.company, ...(res.state.company || {}) },
+        quotes: Array.isArray(res.state.quotes) ? res.state.quotes : [],
+        supabase: {
+          ...base.supabase,
+          ...sb,
+          connected: true,
+          lastError: '',
+          lastSyncedAt: new Date().toISOString(),
+        },
+      };
+      const check = runFourDayFollowUpCheck(merged);
+      this.state = check.state;
+      this.ui.syncState = 'synced';
+      this.ui.syncError = '';
+      this.persistLocalOnly();
+      this.emit();
+    }
+  }
+
+  async syncNow({ quiet = false } = {}) {
+    const sb = this.state.supabase;
+    if (!sb?.url || !sb?.anonKey) {
+      return { ok: false, error: 'Enter and save your Supabase URL & Client Key first.' };
+    }
+    this.ui.syncState = 'syncing';
+    const res = await saveWorkspaceToSupabase(sb.url, sb.anonKey, this.state);
+
+    if (res.ok) {
+      this.lastToastedSyncError = '';
+      this.ui.syncState = 'synced';
+      this.ui.syncError = '';
+      this.ui.syncWarning = res.warning || '';
+      this.ui.syncSummary = res.summary || 'Synced to Supabase';
+      this.state = {
+        ...this.state,
+        supabase: {
+          ...this.state.supabase,
+          connected: true,
+          lastError: '',
+          lastSyncSummary: res.summary || 'Synced to Supabase',
+          lastSyncedAt: res.syncedAt || new Date().toISOString(),
+        },
+      };
+      this.persistLocalOnly();
+      this.emit();
+      return res;
+    }
+
+    this.ui.syncState = 'error';
+    this.ui.syncError = res.error || 'Supabase sync failed.';
+    this.state = {
+      ...this.state,
+      supabase: {
+        ...this.state.supabase,
+        connected: Boolean(res.snapshotOk),
+        lastError: this.ui.syncError,
+      },
+    };
+    this.persistLocalOnly();
+    this.emit();
+
+    if (!quiet && this.ui.syncError !== this.lastToastedSyncError) {
+      this.lastToastedSyncError = this.ui.syncError;
+      showToast(`Supabase save failed: ${this.ui.syncError}`, true);
+    }
+    return res;
   }
 
   persistLocalOnly() {
@@ -92,17 +199,10 @@ class BosStore {
   persist() {
     this.persistLocalOnly();
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(async () => {
+    this.saveTimer = setTimeout(() => {
       const sb = this.state.supabase;
       if (sb?.url && sb?.anonKey) {
-        const res = await saveWorkspaceToSupabase(sb.url, sb.anonKey, this.state);
-        if (res.ok) {
-          this.state = {
-            ...this.state,
-            supabase: { ...this.state.supabase, connected: true, lastSyncedAt: new Date().toISOString() },
-          };
-          this.persistLocalOnly();
-        }
+        this.syncNow({ quiet: false });
       }
     }, 650);
   }
@@ -151,6 +251,7 @@ class BosStore {
     this.ui.inboxContactId = null;
     this.ui.selectedProjectId = null;
     this.ui.selectedInvoiceId = null;
+    this.ui.selectedQuoteId = null;
     this.persist();
     this.emit();
   }
@@ -158,18 +259,21 @@ class BosStore {
 
 export const store = new BosStore();
 
-export function showToast(message) {
+export function showToast(message, isError = false) {
   const root = document.getElementById('toast-root');
   if (!root) return;
   const el = document.createElement('div');
   el.className = 'toast';
-  el.innerHTML = `<span style="color:var(--brand);font-weight:700">✓</span><span>${message}</span>`;
+  if (isError) {
+    el.style.borderColor = 'var(--red)';
+  }
+  el.innerHTML = `<span style="color:${isError ? 'var(--red)' : 'var(--brand)'};font-weight:700">${isError ? '!' : '✓'}</span><span>${message}</span>`;
   root.appendChild(el);
   setTimeout(() => {
     el.style.opacity = '0';
     el.style.transition = 'opacity 0.2s ease';
     setTimeout(() => el.remove(), 220);
-  }, 2600);
+  }, isError ? 5200 : 2600);
 }
 
 export function copyText(text, label = 'Copied to clipboard') {

@@ -238,6 +238,41 @@ create table if not exists public.invoice_items (
 
 create index if not exists idx_invoices_status on public.invoices(status);
 
+-- ---------- 11b. Client Quotes / Pricing Proposals (NOT Invoices) ----------
+alter table public.company_settings add column if not exists quote_prefix text not null default 'QT-2026-';
+
+create table if not exists public.quotes (
+  id uuid primary key default gen_random_uuid(),
+  quote_number text not null unique,
+  contact_id uuid references public.contacts(id) on delete set null,
+  client_id uuid references public.clients(id) on delete set null,
+  recipient_company text not null default '',
+  recipient_name text not null default '',
+  recipient_email text not null default '',
+  recipient_phone text not null default '',
+  title text not null default 'Project Pricing Quotation',
+  billing_model text not null default 'once_off' check (billing_model in ('once_off', 'monthly_retainer', 'hybrid')),
+  issue_date date not null default current_date,
+  valid_until date not null default (current_date + interval '14 days')::date,
+  status text not null default 'Draft' check (status in ('Draft', 'Sent', 'Accepted', 'Declined', 'Expired')),
+  terms text not null default 'This is a pricing quotation and NOT a tax invoice. Valid for 14 days from issue date.',
+  notes text not null default '',
+  converted_invoice_id uuid references public.invoices(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.quote_items (
+  id uuid primary key default gen_random_uuid(),
+  quote_id uuid not null references public.quotes(id) on delete cascade,
+  description text not null,
+  billing_cycle text not null default 'once_off' check (billing_cycle in ('once_off', 'monthly')),
+  quantity numeric(10,2) not null default 1,
+  unit_price_zar numeric(12,2) not null default 0
+);
+
+create index if not exists idx_quotes_status on public.quotes(status);
+
 -- ---------- 12. Activity / Follow-Up Log ----------
 create table if not exists public.activity_logs (
   id uuid primary key default gen_random_uuid(),
@@ -260,7 +295,7 @@ do $$
 declare
   tbl text;
 begin
-  foreach tbl in array array['company_settings','contacts','meetings','clients','projects','invoices']
+  foreach tbl in array array['company_settings','contacts','meetings','clients','projects','invoices','quotes']
   loop
     execute format('drop trigger if exists trg_%I_updated_at on public.%I', tbl, tbl);
     execute format('create trigger trg_%I_updated_at before update on public.%I for each row execute function public.set_updated_at()', tbl, tbl);
@@ -355,6 +390,8 @@ alter table public.project_time_entries enable row level security;
 alter table public.project_attachments enable row level security;
 alter table public.invoices enable row level security;
 alter table public.invoice_items enable row level security;
+alter table public.quotes enable row level security;
+alter table public.quote_items enable row level security;
 alter table public.activity_logs enable row level security;
 alter table public.bos_workspace_snapshot enable row level security;
 
@@ -366,7 +403,8 @@ begin
   foreach t in array array[
     'company_settings','contacts','outreach_messages','meetings','clients',
     'projects','project_payment_stages','project_tasks','project_time_entries',
-    'project_attachments','invoices','invoice_items','activity_logs','bos_workspace_snapshot'
+    'project_attachments','invoices','invoice_items','quotes','quote_items',
+    'activity_logs','bos_workspace_snapshot'
   ]
   loop
     execute format('drop policy if exists "founder_full_access" on public.%I', t);

@@ -1,6 +1,14 @@
-// Finance Hub — Monthly Retainers (Synced Directly From Monthly Retainer Projects), Payments & ZAR Non-VAT Invoice Maker
+// Finance Hub — Client Pricing Quotes (NOT Invoices), ZAR Non-VAT Invoices & Monthly Retainers
 
-import { esc, formatZar, formatDate, calculateProjectCommercials, todayIso } from '../data.js';
+import {
+  esc,
+  formatZar,
+  formatDate,
+  calculateProjectCommercials,
+  calculateQuoteTotals,
+  todayIso,
+  addDaysIso,
+} from '../data.js';
 import { calculateInvoiceTotalZar, computeAnalytics } from '../engine.js';
 import { GREENWAY_LOGO_SVG, icon } from '../icons.js';
 import { store, showToast } from '../store.js';
@@ -10,22 +18,44 @@ function nextInvoiceNumber() {
   return `${prefix}${String((store.state.invoices || []).length + 1).padStart(3, '0')}`;
 }
 
+function nextQuoteNumber() {
+  const prefix = store.state.company.quotePrefix || 'QT-2026-';
+  return `${prefix}${String((store.state.quotes || []).length + 1).padStart(3, '0')}`;
+}
+
+function quoteStatusBadge(status) {
+  switch (status) {
+    case 'Accepted':
+      return 'badge-brand';
+    case 'Sent':
+      return 'badge-sky';
+    case 'Declined':
+    case 'Expired':
+      return 'badge-red';
+    default:
+      return '';
+  }
+}
+
 export function renderFinance() {
   const { state, ui } = store;
   const tab = ui.financeTab || 'invoices';
   const stats = computeAnalytics(state);
   const retainerProjects = state.projects.filter((p) => p.billingType === 'monthly_retainer');
+  const quotes = state.quotes || [];
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4 no-print">
       <div>
-        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Retainers, Payments & ZAR Invoice Maker</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Strictly ZAR (R) · Non-VAT Vendor (under R1,000,000 SA turnover threshold — zero tax applied).</p>
+        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Quotes, Invoices & Retainers</h2>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Strictly ZAR (R) · Non-VAT Vendor (under R1,000,000 SA turnover threshold — zero tax applied). Quotes never affect income until converted to an invoice.</p>
       </div>
       <div class="tabs">
-        <button class="tab-btn ${tab === 'invoices' ? 'active' : ''}" data-fin-tab="invoices">Invoices & Payments (${state.invoices.length})</button>
-        <button class="tab-btn ${tab === 'maker' ? 'active' : ''}" data-fin-tab="maker">Invoice Maker & PDF</button>
-        <button class="tab-btn ${tab === 'retainers' ? 'active' : ''}" data-fin-tab="retainers">Monthly Retainers (${retainerProjects.length})</button>
+        <button class="tab-btn ${tab === 'invoices' ? 'active' : ''}" data-fin-tab="invoices">Invoices (${state.invoices.length})</button>
+        <button class="tab-btn ${tab === 'maker' ? 'active' : ''}" data-fin-tab="maker">Invoice Maker</button>
+        <button class="tab-btn ${tab === 'quotes' ? 'active' : ''}" data-fin-tab="quotes">Quotes (${quotes.length})</button>
+        <button class="tab-btn ${tab === 'quote-maker' ? 'active' : ''}" data-fin-tab="quote-maker">Quote Maker</button>
+        <button class="tab-btn ${tab === 'retainers' ? 'active' : ''}" data-fin-tab="retainers">Retainers (${retainerProjects.length})</button>
       </div>
     </div>
 
@@ -33,7 +63,7 @@ export function renderFinance() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Collected Income</span><span class="badge badge-brand">Paid</span></div>
         <div class="kpi-value">${formatZar(stats.collectedZar)}</div>
-        <div class="kpi-meta">No VAT · Pure ZAR cashflow</div>
+        <div class="kpi-meta">Paid invoices only · Pure ZAR</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Awaiting Payment</span><span class="badge badge-amber">Sent</span></div>
@@ -43,7 +73,7 @@ export function renderFinance() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Overdue Balance</span><span class="badge badge-red">Action</span></div>
         <div class="kpi-value" style="color:${stats.overdueZar ? 'var(--red)' : 'inherit'}">${formatZar(stats.overdueZar)}</div>
-        <div class="kpi-meta">Follow up with client</div>
+        <div class="kpi-meta">${quotes.length} pricing quote(s) drafted</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Monthly Retainers (MRR)</span><span class="badge badge-sky">Recurring</span></div>
@@ -52,9 +82,23 @@ export function renderFinance() {
       </div>
     </div>
 
-    ${tab === 'invoices' ? renderInvoicesList() : tab === 'maker' ? renderInvoiceMaker() : renderRetainersTab(retainerProjects)}
+    ${
+      tab === 'invoices'
+        ? renderInvoicesList()
+        : tab === 'maker'
+          ? renderInvoiceMaker()
+          : tab === 'quotes'
+            ? renderQuotesList()
+            : tab === 'quote-maker'
+              ? renderQuoteMaker()
+              : renderRetainersTab(retainerProjects)
+    }
   `;
 }
+
+/* ============================================================================
+ * 1. INVOICES LEDGER & ZAR NON-VAT INVOICE MAKER
+ * ========================================================================== */
 
 function renderInvoicesList() {
   const { invoices, clients } = store.state;
@@ -67,7 +111,10 @@ function renderInvoicesList() {
           <h3 class="card-title">All Invoices & Payment Ledger</h3>
           <p class="card-subtitle">Mark invoices as Paid to update Income Analytics & your R1,000,000 VAT tracker immediately.</p>
         </div>
-        <button class="btn btn-primary btn-sm" id="fin-create-inv">${icon('plus')} Create New Invoice</button>
+        <div class="flex gap-2 flex-wrap">
+          <button class="btn btn-sm" id="fin-create-quote">${icon('plus')} New Client Quote</button>
+          <button class="btn btn-primary btn-sm" id="fin-create-inv">${icon('plus')} Create New Invoice</button>
+        </div>
       </div>
       ${sorted.length ? `
         <div class="table-wrap">
@@ -111,7 +158,7 @@ function renderInvoicesList() {
         </div>
       ` : `
         <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
-          No invoices created yet. Create a client first, or generate an invoice straight from a project payment stage or monthly retainer.
+          No invoices created yet. Create a client first, convert an accepted Quote, or generate an invoice straight from a project payment stage or monthly retainer.
         </div>
       `}
     </div>
@@ -127,7 +174,7 @@ function renderInvoiceMaker() {
   if (!inv) {
     return `
       <div class="card" style="text-align:center;padding:38px 20px">
-        <div class="text-muted text-sm mb-3">${clients.length ? 'No invoices drafted yet.' : 'Add a client in Clients & Projects first, then draft your ZAR Non-VAT invoice.'}</div>
+        <div class="text-muted text-sm mb-3">${clients.length ? 'No invoices drafted yet.' : 'Add a client in Clients & Projects first, or convert an accepted Quote into an invoice.'}</div>
         <button class="btn btn-primary" id="${clients.length ? 'fin-create-inv' : 'fin-go-clients'}">${clients.length ? 'Create First ZAR Invoice' : 'Go to Clients & Projects →'}</button>
       </div>
     `;
@@ -279,6 +326,326 @@ function renderInvoiceMaker() {
   `;
 }
 
+/* ============================================================================
+ * 2. CLIENT QUOTES / PRICING PROPOSALS (NOT AN INVOICE)
+ * ========================================================================== */
+
+function renderQuotesList() {
+  const quotes = store.state.quotes || [];
+  const sorted = [...quotes].sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Client Pricing Quotes & Proposals</h3>
+          <p class="card-subtitle">Send clear ZAR pricing estimates (Admin/Onboarding, Setup, Staged Project, or Monthly Retainer) — clearly marked <strong>NOT an Invoice</strong>. Convert to an Invoice in 1 click once accepted.</p>
+        </div>
+        <button class="btn btn-primary btn-sm" id="fin-create-quote">${icon('plus')} Create New Quote</button>
+      </div>
+      ${sorted.length ? `
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Quote #</th>
+                <th>Prepared For</th>
+                <th>Proposal / Scope</th>
+                <th>Valid Until</th>
+                <th>Quoted Pricing (ZAR)</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${sorted.map((qt) => {
+                const totals = calculateQuoteTotals(qt);
+                return `
+                  <tr>
+                    <td class="mono font-bold">${esc(qt.quoteNumber)}</td>
+                    <td>
+                      <div class="font-semibold">${esc(qt.recipientCompany || 'Prospect')}</div>
+                      <div class="text-xs text-muted">${esc(qt.recipientName || '')}</div>
+                    </td>
+                    <td class="text-xs text-secondary" style="max-width:240px">${esc(qt.title || 'Project Pricing Quotation')}</td>
+                    <td class="mono text-xs">${formatDate(qt.validUntil)}</td>
+                    <td class="mono font-bold">
+                      ${totals.onceOffZar ? `<div>${formatZar(totals.onceOffZar)} <span class="text-xs text-muted">once-off</span></div>` : ''}
+                      ${totals.monthlyZar ? `<div style="color:var(--sage)">${formatZar(totals.monthlyZar)}<span class="text-xs text-muted">/mo</span></div>` : ''}
+                      ${!totals.onceOffZar && !totals.monthlyZar ? 'R 0' : ''}
+                    </td>
+                    <td><span class="badge ${quoteStatusBadge(qt.status)}">${esc(qt.status)}</span></td>
+                    <td>
+                      <div class="flex gap-2">
+                        <button class="btn btn-xs" data-edit-quote="${esc(qt.id)}">Preview / PDF</button>
+                        <button class="btn btn-xs btn-primary" data-convert-quote="${esc(qt.id)}">Convert → Invoice</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : `
+        <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
+          No client quotes created yet. Click <strong>Create New Quote</strong> to send a branded ZAR pricing estimate to any lead or client.
+        </div>
+      `}
+    </div>
+  `;
+}
+
+function renderQuoteMaker() {
+  const { quotes = [], clients, contacts, company } = store.state;
+  const activeId = store.ui.selectedQuoteId && quotes.some((q) => q.id === store.ui.selectedQuoteId)
+    ? store.ui.selectedQuoteId
+    : quotes[quotes.length - 1]?.id;
+  const qt = quotes.find((q) => q.id === activeId);
+
+  if (!qt) {
+    return `
+      <div class="card" style="text-align:center;padding:38px 20px">
+        <div class="text-muted text-sm mb-3">No quotes drafted yet. Create a pricing quote for any Lead (Contacts CRM), Client, or custom prospect.</div>
+        <button class="btn btn-primary" id="fin-create-quote">${icon('plus')} Create First Client Quote</button>
+      </div>
+    `;
+  }
+
+  const totals = calculateQuoteTotals(qt);
+  const selectedLinkVal = qt.clientId
+    ? `client:${qt.clientId}`
+    : qt.contactId
+      ? `contact:${qt.contactId}`
+      : 'custom';
+
+  return `
+    <div class="grid-main-side" style="align-items:start">
+      <div class="card no-print">
+        <div class="card-header">
+          <div>
+            <h3 class="card-title">Client Quote Editor</h3>
+            <p class="card-subtitle">Pricing Proposal · Clearly marked <strong>NOT an Invoice</strong></p>
+          </div>
+          <div class="flex gap-2">
+            <select class="select" id="qt-switcher" style="width:150px;padding:5px 8px;font-size:12px">
+              ${quotes.map((x) => `<option value="${esc(x.id)}" ${x.id === qt.id ? 'selected' : ''}>${esc(x.quoteNumber)}</option>`).join('')}
+            </select>
+            <button class="btn btn-sm btn-primary" id="fin-create-quote">${icon('plus')} New</button>
+          </div>
+        </div>
+
+        <div class="form-grid mb-4">
+          <div class="field"><label>Quote Number</label><input class="input mono" id="qt-num" value="${esc(qt.quoteNumber)}" /></div>
+          <div class="field"><label>Quote Status</label>
+            <select class="select" id="qt-status">
+              ${['Draft', 'Sent', 'Accepted', 'Declined', 'Expired'].map((st) => `<option ${qt.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+            </select>
+          </div>
+
+          <div class="field span-2">
+            <label>Auto-Fill From Contact / Lead or Client</label>
+            <select class="select" id="qt-recipient-link">
+              <option value="custom" ${selectedLinkVal === 'custom' ? 'selected' : ''}>Custom / Manual Recipient</option>
+              ${contacts.length ? `<optgroup label="Leads (Contacts CRM)">${contacts.map((c) => `<option value="contact:${esc(c.id)}" ${selectedLinkVal === `contact:${c.id}` ? 'selected' : ''}>${esc(c.company)} — ${esc(c.name)} (${esc(c.stage)})</option>`).join('')}</optgroup>` : ''}
+              ${clients.length ? `<optgroup label="Existing Clients">${clients.map((c) => `<option value="client:${esc(c.id)}" ${selectedLinkVal === `client:${c.id}` ? 'selected' : ''}>${esc(c.company)} — ${esc(c.name)}</option>`).join('')}</optgroup>` : ''}
+            </select>
+          </div>
+
+          <div class="field"><label>Client / Prospect Company</label><input class="input" id="qt-rec-company" value="${esc(qt.recipientCompany || '')}" placeholder="Business name" /></div>
+          <div class="field"><label>Contact Person</label><input class="input" id="qt-rec-name" value="${esc(qt.recipientName || '')}" placeholder="Full name" /></div>
+          <div class="field"><label>Email</label><input class="input" id="qt-rec-email" value="${esc(qt.recipientEmail || '')}" placeholder="client@company.co.za" /></div>
+          <div class="field"><label>Phone / WhatsApp</label><input class="input mono" id="qt-rec-phone" value="${esc(qt.recipientPhone || '')}" placeholder="+27 ..." /></div>
+
+          <div class="field span-2"><label>Quote Title / Proposal Summary</label><input class="input" id="qt-title" value="${esc(qt.title || '')}" placeholder="e.g. Website Build, Admin Setup & Monthly Growth Retainer" /></div>
+          <div class="field"><label>Quote Date</label><input class="input mono" type="date" id="qt-issue" value="${esc(qt.issueDate)}" /></div>
+          <div class="field"><label>Valid Until</label><input class="input mono" type="date" id="qt-valid" value="${esc(qt.validUntil)}" /></div>
+        </div>
+
+        <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+          <label class="text-xs font-bold uppercase text-muted" style="letter-spacing:0.06em">Quoted Pricing Breakdown (ZAR · No Tax)</label>
+          <button class="btn btn-xs" id="qt-add-item">${icon('plus', 12)} Custom Item</button>
+        </div>
+
+        <div class="flex flex-wrap gap-2 mb-3">
+          <button class="btn btn-xs" data-qt-preset="admin">+ Admin / Onboarding Fee</button>
+          <button class="btn btn-xs" data-qt-preset="setup">+ Software Setup Fee</button>
+          <button class="btn btn-xs" data-qt-preset="project">+ Project Build / Stage</button>
+          <button class="btn btn-xs" data-qt-preset="retainer">+ Monthly Retainer</button>
+        </div>
+
+        <div class="flex-col gap-2 mb-4">
+          ${(qt.items || []).map((item, idx) => `
+            <div class="flex gap-2 items-center flex-wrap" style="padding:8px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border)">
+              <input class="input" data-qitem-desc="${idx}" value="${esc(item.description)}" placeholder="Item / deliverable description" style="flex:1;min-width:160px" />
+              <select class="select" data-qitem-cycle="${idx}" style="width:104px;padding:6px 8px;font-size:12px">
+                <option value="once_off" ${item.billingCycle !== 'monthly' ? 'selected' : ''}>Once-Off</option>
+                <option value="monthly" ${item.billingCycle === 'monthly' ? 'selected' : ''}>Monthly</option>
+              </select>
+              <input class="input mono" type="number" data-qitem-qty="${idx}" value="${item.quantity}" style="width:58px" title="Quantity" />
+              <input class="input mono" type="number" data-qitem-price="${idx}" value="${item.unitPriceZar}" style="width:105px" title="Unit Price (ZAR)" />
+              <button class="btn btn-xs btn-ghost" data-del-qitem="${idx}">✕</button>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="field mb-3">
+          <label>Quote Terms & Payment Structure</label>
+          <textarea class="textarea" id="qt-terms" style="min-height:68px">${esc(qt.terms || '')}</textarea>
+        </div>
+
+        <div class="field mb-4">
+          <label>Additional Notes / Scope Deliverables</label>
+          <textarea class="textarea" id="qt-notes" style="min-height:64px">${esc(qt.notes || '')}</textarea>
+        </div>
+
+        <div class="flex justify-between items-center flex-wrap gap-2">
+          <button class="btn btn-danger btn-sm" id="qt-delete">Delete Quote</button>
+          <div class="flex gap-2 flex-wrap">
+            <button class="btn btn-sm" data-convert-quote="${esc(qt.id)}">Convert → Invoice</button>
+            <button class="btn btn-primary" id="qt-print-pdf">${icon('printer')} Print / Save Quote PDF</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Printable A4 QUOTATION Sheet (Distinct from Invoice) -->
+      <div class="invoice-sheet" id="printable-quote">
+        <div class="flex justify-between items-start gap-4" style="border-bottom:2px solid #0f1f18;padding-bottom:18px">
+          <div>
+            <div class="flex items-center gap-2">
+              <div style="width:32px;height:32px;border-radius:8px;background:#0f1f18;display:grid;place-items:center">${GREENWAY_LOGO_SVG}</div>
+              <div>
+                <div style="font-size:18px;font-weight:800;color:#0f1f18">${esc(company.name)}</div>
+                <div style="font-size:11px;color:#4b6156">${esc(company.tagline)}</div>
+              </div>
+            </div>
+            <div style="font-size:11.5px;color:#4b6156;margin-top:10px;line-height:1.5">
+              ${esc(company.address)}<br />
+              ${esc(company.email)} ${company.phone ? `· ${esc(company.phone)}` : ''}
+            </div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:24px;font-weight:800;color:#0284c7;letter-spacing:0.02em">QUOTATION</div>
+            <div style="display:inline-block;margin-top:3px;padding:2px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:10px;font-weight:700;letter-spacing:0.05em">
+              PRICING ESTIMATE · NOT AN INVOICE
+            </div>
+            <div class="mono" style="font-size:13px;font-weight:700;margin-top:6px">${esc(qt.quoteNumber)}</div>
+            <div style="font-size:11.5px;color:#4b6156;margin-top:4px">
+              Date: <strong class="mono">${formatDate(qt.issueDate)}</strong><br />
+              Valid Until: <strong class="mono">${formatDate(qt.validUntil)}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-between gap-4" style="margin-top:18px">
+          <div>
+            <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.08em;color:#4b6156;font-weight:700">Prepared For</div>
+            <div style="font-size:14.5px;font-weight:700;margin-top:3px">${esc(qt.recipientCompany || 'Prospective Client')}</div>
+            <div style="font-size:12px;color:#4b6156">
+              ${esc(qt.recipientName || '')}${qt.recipientName && (qt.recipientEmail || qt.recipientPhone) ? '<br />' : ''}
+              ${esc(qt.recipientEmail || '')}${qt.recipientEmail && qt.recipientPhone ? '<br />' : ''}
+              ${esc(qt.recipientPhone || '')}
+            </div>
+          </div>
+          <div style="text-align:right;max-width:260px">
+            <div style="font-size:10.5px;text-transform:uppercase;letter-spacing:0.08em;color:#4b6156;font-weight:700">Proposal / Scope</div>
+            <div style="font-size:13px;font-weight:700;margin-top:4px;color:#0f1f18">${esc(qt.title || 'Project Pricing Quotation')}</div>
+            <div style="margin-top:6px;display:inline-block;padding:2px 10px;border-radius:999px;font-size:11px;font-weight:700;background:${qt.status === 'Accepted' ? '#d1fae5' : '#e0f2fe'};color:${qt.status === 'Accepted' ? '#065f46' : '#0369a1'}">
+              ${esc(qt.status.toUpperCase())}
+            </div>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th>Description / Deliverable</th>
+              <th style="text-align:center;width:85px">Billing</th>
+              <th style="text-align:right;width:55px">Qty</th>
+              <th style="text-align:right;width:110px">Rate (ZAR)</th>
+              <th style="text-align:right;width:120px">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${(qt.items || []).map((item) => `
+              <tr>
+                <td>${esc(item.description)}</td>
+                <td style="text-align:center;font-size:11px;color:${item.billingCycle === 'monthly' ? '#059669' : '#4b6156'};font-weight:600">
+                  ${item.billingCycle === 'monthly' ? 'Monthly' : 'Once-Off'}
+                </td>
+                <td class="mono" style="text-align:right">${item.quantity}</td>
+                <td class="mono" style="text-align:right">${formatZar(item.unitPriceZar)}</td>
+                <td class="mono" style="text-align:right;font-weight:600">
+                  ${formatZar((Number(item.quantity) || 0) * (Number(item.unitPriceZar) || 0))}${item.billingCycle === 'monthly' ? '/mo' : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+
+        <div class="flex justify-between items-start gap-4" style="margin-top:22px">
+          <div style="background:#f4f8fb;border:1px solid #d5e4ee;border-radius:8px;padding:12px 14px;font-size:11.5px;line-height:1.55;max-width:320px">
+            <div style="font-weight:700;color:#0f1f18;margin-bottom:4px">Quotation Terms &amp; Validity</div>
+            <div style="color:#374b42;white-space:pre-line">${esc(qt.terms || 'This is a pricing quotation and NOT a tax invoice.')}</div>
+            ${qt.notes ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid #d5e4ee;color:#4b6156;white-space:pre-line">${esc(qt.notes)}</div>` : ''}
+          </div>
+
+          <div style="min-width:225px">
+            ${totals.onceOffZar > 0 || totals.monthlyZar === 0 ? `
+              <div class="flex justify-between" style="padding:6px 0;font-size:12.5px;color:#4b6156">
+                <span>Once-Off Fees</span>
+                <span class="mono" style="font-weight:600">${formatZar(totals.onceOffZar)}</span>
+              </div>
+            ` : ''}
+            ${totals.monthlyZar > 0 ? `
+              <div class="flex justify-between" style="padding:6px 0;font-size:12.5px;color:#059669">
+                <span>Monthly Retainer</span>
+                <span class="mono" style="font-weight:700">${formatZar(totals.monthlyZar)}/mo</span>
+              </div>
+            ` : ''}
+            <div class="flex justify-between" style="padding:6px 0;font-size:12px;color:#4b6156">
+              <span>VAT / Tax</span>
+              <span class="mono">R 0 (Non-VAT)</span>
+            </div>
+            <div class="flex justify-between" style="padding:10px 0 4px;border-top:2px solid #0f1f18;font-size:15.5px;font-weight:800;color:#0f1f18">
+              <span>${totals.onceOffZar > 0 ? 'Initial Investment' : 'Monthly Investment'}</span>
+              <span class="mono" style="color:#0284c7">${formatZar(totals.onceOffZar > 0 ? totals.onceOffZar : totals.monthlyZar)}${totals.onceOffZar === 0 && totals.monthlyZar > 0 ? '/mo' : ''}</span>
+            </div>
+            ${totals.onceOffZar > 0 && totals.monthlyZar > 0 ? `
+              <div class="flex justify-between" style="padding:4px 0;font-size:12px;font-weight:700;color:#059669">
+                <span>+ Ongoing Monthly</span>
+                <span class="mono">${formatZar(totals.monthlyZar)}/mo</span>
+              </div>
+            ` : ''}
+          </div>
+        </div>
+
+        <div style="margin-top:24px;padding-top:14px;border-top:1px dashed #cbd5e1;display:grid;grid-template-columns:1fr 1fr;gap:20px;font-size:11px;color:#4b6156">
+          <div>
+            <div style="font-weight:700;color:#0f1f18;margin-bottom:18px">Client Acceptance (Optional Approval)</div>
+            <div style="border-bottom:1px solid #94a3b8;margin-bottom:4px"></div>
+            <div>Name &amp; Signature</div>
+          </div>
+          <div>
+            <div style="font-weight:700;color:#0f1f18;margin-bottom:18px">Date Accepted</div>
+            <div style="border-bottom:1px solid #94a3b8;margin-bottom:4px"></div>
+            <div>An official ZAR Invoice will be issued upon acceptance.</div>
+          </div>
+        </div>
+
+        <div style="margin-top:18px;padding-top:10px;border-top:1px solid #e4eae6;font-size:10.5px;color:#5a6f64;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <span><strong>Quotation Only — Not a Tax Invoice</strong> · Valid until ${formatDate(qt.validUntil)}</span>
+          <span>${esc(company.taxNotice)}</span>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ============================================================================
+ * 3. MONTHLY RETAINERS TAB
+ * ========================================================================== */
+
 function renderRetainersTab(retainerProjects) {
   const { clients } = store.state;
   return `
@@ -323,10 +690,14 @@ function renderRetainersTab(retainerProjects) {
   `;
 }
 
+/* ============================================================================
+ * CREATORS & CONVERTERS
+ * ========================================================================== */
+
 function createBlankInvoice(preset = {}) {
   const firstClientId = store.state.clients[0]?.id;
   if (!preset.clientId && !firstClientId) {
-    showToast('Add a client in Clients & Projects first');
+    showToast('Add a client in Clients & Projects first (or convert an accepted Quote)');
     store.navigate('clients');
     return;
   }
@@ -340,12 +711,113 @@ function createBlankInvoice(preset = {}) {
     dueDate: todayIso(),
     status: 'Draft',
     items: preset.items || [{ id: `it_${Date.now()}`, description: 'Greenway Solutions — Services', quantity: 1, unitPriceZar: 0 }],
-    notes: 'Please use invoice number as EFT payment reference. Thank you!',
+    notes: preset.notes || 'Please use invoice number as EFT payment reference. Thank you!',
   };
   store.update((s) => ({ ...s, invoices: [...s.invoices, inv] }));
   store.setUi({ financeTab: 'maker', selectedInvoiceId: inv.id });
   showToast(`Created invoice ${inv.invoiceNumber} (ZAR · No Tax)`);
+  return inv;
 }
+
+function createBlankQuote(preset = {}) {
+  const firstClient = store.state.clients[0];
+  const firstContact = store.state.contacts[0];
+  const defaultRec = firstClient
+    ? { clientId: firstClient.id, contactId: firstClient.contactId || null, recipientCompany: firstClient.company, recipientName: firstClient.name, recipientEmail: firstClient.email, recipientPhone: firstClient.phone }
+    : firstContact
+      ? { clientId: null, contactId: firstContact.id, recipientCompany: firstContact.company, recipientName: firstContact.name, recipientEmail: firstContact.email, recipientPhone: firstContact.phone }
+      : { clientId: null, contactId: null, recipientCompany: '', recipientName: '', recipientEmail: '', recipientPhone: '' };
+
+  const qt = {
+    id: `qt_${Date.now()}`,
+    quoteNumber: nextQuoteNumber(),
+    contactId: preset.contactId ?? defaultRec.contactId,
+    clientId: preset.clientId ?? defaultRec.clientId,
+    recipientCompany: preset.recipientCompany ?? defaultRec.recipientCompany,
+    recipientName: preset.recipientName ?? defaultRec.recipientName,
+    recipientEmail: preset.recipientEmail ?? defaultRec.recipientEmail,
+    recipientPhone: preset.recipientPhone ?? defaultRec.recipientPhone,
+    title: preset.title || 'Project Pricing Quotation',
+    billingModel: 'once_off',
+    issueDate: todayIso(),
+    validUntil: addDaysIso(14),
+    status: 'Draft',
+    items: preset.items || [
+      { id: `qit_${Date.now()}_1`, description: 'Admin & Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
+      { id: `qit_${Date.now()}_2`, description: 'Project Build / Implementation', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
+    ],
+    terms: 'This document is a pricing quotation and NOT a tax invoice.\nPricing is valid for 14 days from the issue date.\nWork commences upon acceptance and onboarding/deposit payment.',
+    notes: '',
+    convertedInvoiceId: null,
+  };
+  store.update((s) => ({ ...s, quotes: [...(s.quotes || []), qt] }));
+  store.setUi({ financeTab: 'quote-maker', selectedQuoteId: qt.id });
+  showToast(`Created client quote ${qt.quoteNumber} (Not an Invoice)`);
+}
+
+function convertQuoteToInvoice(quoteId) {
+  const qt = (store.state.quotes || []).find((q) => q.id === quoteId);
+  if (!qt) return;
+
+  let clientId = qt.clientId;
+  let newClient = null;
+  if (!clientId || !store.state.clients.some((c) => c.id === clientId)) {
+    // Check if client already exists by company/contactId
+    const existing = store.state.clients.find(
+      (c) => (qt.contactId && c.contactId === qt.contactId) || (qt.recipientCompany && c.company.toLowerCase() === qt.recipientCompany.toLowerCase())
+    );
+    if (existing) {
+      clientId = existing.id;
+    } else {
+      clientId = `cl_${Date.now()}`;
+      newClient = {
+        id: clientId,
+        contactId: qt.contactId || undefined,
+        name: qt.recipientName || qt.recipientCompany || 'Client',
+        company: qt.recipientCompany || qt.recipientName || 'Client',
+        email: qt.recipientEmail || '',
+        phone: qt.recipientPhone || '',
+        industry: 'General',
+        since: todayIso(),
+        notes: `Converted from quote ${qt.quoteNumber}`,
+      };
+    }
+  }
+
+  const invId = `inv_${Date.now()}`;
+  const invNumber = nextInvoiceNumber();
+  const inv = {
+    id: invId,
+    invoiceNumber: invNumber,
+    clientId,
+    isRetainerInvoice: (qt.items || []).every((i) => i.billingCycle === 'monthly') && (qt.items || []).length > 0,
+    issueDate: todayIso(),
+    dueDate: addDaysIso(7),
+    status: 'Draft',
+    items: (qt.items || []).map((it, idx) => ({
+      id: `it_${Date.now()}_${idx}`,
+      description: `${it.description}${it.billingCycle === 'monthly' ? ' (Monthly Retainer)' : ''}`,
+      quantity: Number(it.quantity) || 1,
+      unitPriceZar: Number(it.unitPriceZar) || 0,
+    })),
+    notes: `Converted from Quotation ${qt.quoteNumber}. Please use invoice number as EFT payment reference.`,
+  };
+
+  store.update((s) => ({
+    ...s,
+    clients: newClient ? [...s.clients, newClient] : s.clients,
+    invoices: [...s.invoices, inv],
+    quotes: (s.quotes || []).map((q) =>
+      q.id === quoteId ? { ...q, clientId, status: 'Accepted', convertedInvoiceId: invId } : q
+    ),
+  }));
+  store.setUi({ financeTab: 'maker', selectedInvoiceId: invId });
+  showToast(`Quote ${qt.quoteNumber} converted → Invoice ${invNumber}!`);
+}
+
+/* ============================================================================
+ * EVENT BINDINGS
+ * ========================================================================== */
 
 export function bindFinance(root) {
   root.querySelectorAll('[data-fin-tab]').forEach((btn) => {
@@ -353,7 +825,9 @@ export function bindFinance(root) {
   });
   root.querySelector('#fin-go-clients')?.addEventListener('click', () => store.navigate('clients'));
   root.querySelector('#fin-create-inv')?.addEventListener('click', () => createBlankInvoice());
+  root.querySelector('#fin-create-quote')?.addEventListener('click', () => createBlankQuote());
 
+  // Invoices Ledger Actions
   root.querySelectorAll('[data-mark-paid]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-mark-paid');
@@ -369,6 +843,15 @@ export function bindFinance(root) {
     btn.addEventListener('click', () => store.setUi({ financeTab: 'maker', selectedInvoiceId: btn.getAttribute('data-edit-inv') }));
   });
 
+  // Quotes Ledger Actions
+  root.querySelectorAll('[data-edit-quote]').forEach((btn) => {
+    btn.addEventListener('click', () => store.setUi({ financeTab: 'quote-maker', selectedQuoteId: btn.getAttribute('data-edit-quote') }));
+  });
+  root.querySelectorAll('[data-convert-quote]').forEach((btn) => {
+    btn.addEventListener('click', () => convertQuoteToInvoice(btn.getAttribute('data-convert-quote')));
+  });
+
+  // Retainers Actions
   root.querySelectorAll('[data-gen-ret-inv]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const pid = btn.getAttribute('data-gen-ret-inv');
@@ -398,50 +881,176 @@ export function bindFinance(root) {
     });
   });
 
+  // Invoice Maker Bindings
   const invId = store.ui.selectedInvoiceId || store.state.invoices[store.state.invoices.length - 1]?.id;
-  if (!invId) return;
-  const patchInv = (fn) => {
-    store.update((s) => ({ ...s, invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)) }));
-  };
+  if (invId && root.querySelector('#inv-num')) {
+    const patchInv = (fn) => {
+      store.update((s) => ({ ...s, invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)) }));
+    };
 
-  root.querySelector('#inv-switcher')?.addEventListener('change', (e) => store.setUi({ selectedInvoiceId: e.target.value }));
-  root.querySelector('#inv-num')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, invoiceNumber: e.target.value })));
-  root.querySelector('#inv-status')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, status: e.target.value, paidDate: e.target.value === 'Paid' ? todayIso() : i.paidDate })));
-  root.querySelector('#inv-client')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, clientId: e.target.value })));
-  root.querySelector('#inv-issue')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, issueDate: e.target.value })));
-  root.querySelector('#inv-due')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, dueDate: e.target.value })));
-  root.querySelector('#inv-notes')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, notes: e.target.value })));
-  root.querySelector('#inv-add-item')?.addEventListener('click', () => {
-    patchInv((i) => ({ ...i, items: [...(i.items || []), { id: `it_${Date.now()}`, description: 'Line Item', quantity: 1, unitPriceZar: 0 }] }));
-  });
-  root.querySelectorAll('[data-item-desc]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const idx = Number(inp.getAttribute('data-item-desc'));
-      patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, description: inp.value } : it)) }));
+    root.querySelector('#inv-switcher')?.addEventListener('change', (e) => store.setUi({ selectedInvoiceId: e.target.value }));
+    root.querySelector('#inv-num')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, invoiceNumber: e.target.value })));
+    root.querySelector('#inv-status')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, status: e.target.value, paidDate: e.target.value === 'Paid' ? todayIso() : i.paidDate })));
+    root.querySelector('#inv-client')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, clientId: e.target.value })));
+    root.querySelector('#inv-issue')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, issueDate: e.target.value })));
+    root.querySelector('#inv-due')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, dueDate: e.target.value })));
+    root.querySelector('#inv-notes')?.addEventListener('change', (e) => patchInv((i) => ({ ...i, notes: e.target.value })));
+    root.querySelector('#inv-add-item')?.addEventListener('click', () => {
+      patchInv((i) => ({ ...i, items: [...(i.items || []), { id: `it_${Date.now()}`, description: 'Line Item', quantity: 1, unitPriceZar: 0 }] }));
     });
-  });
-  root.querySelectorAll('[data-item-qty]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const idx = Number(inp.getAttribute('data-item-qty'));
-      patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, quantity: Number(inp.value) || 1 } : it)) }));
+    root.querySelectorAll('[data-item-desc]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-item-desc'));
+        patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, description: inp.value } : it)) }));
+      });
     });
-  });
-  root.querySelectorAll('[data-item-price]').forEach((inp) => {
-    inp.addEventListener('change', () => {
-      const idx = Number(inp.getAttribute('data-item-price'));
-      patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, unitPriceZar: Number(inp.value) || 0 } : it)) }));
+    root.querySelectorAll('[data-item-qty]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-item-qty'));
+        patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, quantity: Number(inp.value) || 1 } : it)) }));
+      });
     });
-  });
-  root.querySelectorAll('[data-del-item]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.getAttribute('data-del-item'));
-      patchInv((i) => ({ ...i, items: i.items.filter((_, k) => k !== idx) }));
+    root.querySelectorAll('[data-item-price]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-item-price'));
+        patchInv((i) => ({ ...i, items: i.items.map((it, k) => (k === idx ? { ...it, unitPriceZar: Number(inp.value) || 0 } : it)) }));
+      });
     });
-  });
-  root.querySelector('#inv-delete')?.addEventListener('click', () => {
-    store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== invId) }));
-    store.setUi({ financeTab: 'invoices', selectedInvoiceId: null });
-    showToast('Invoice deleted');
-  });
-  root.querySelector('#inv-print-pdf')?.addEventListener('click', () => window.print());
+    root.querySelectorAll('[data-del-item]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-del-item'));
+        patchInv((i) => ({ ...i, items: i.items.filter((_, k) => k !== idx) }));
+      });
+    });
+    root.querySelector('#inv-delete')?.addEventListener('click', () => {
+      store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== invId) }));
+      store.setUi({ financeTab: 'invoices', selectedInvoiceId: null });
+      showToast('Invoice deleted');
+    });
+    root.querySelector('#inv-print-pdf')?.addEventListener('click', () => window.print());
+  }
+
+  // Quote Maker Bindings
+  const quotes = store.state.quotes || [];
+  const qtId = store.ui.selectedQuoteId || quotes[quotes.length - 1]?.id;
+  if (qtId && root.querySelector('#qt-num')) {
+    const patchQt = (fn) => {
+      store.update((s) => ({
+        ...s,
+        quotes: (s.quotes || []).map((q) => (q.id === qtId ? fn(q) : q)),
+      }));
+    };
+
+    root.querySelector('#qt-switcher')?.addEventListener('change', (e) => store.setUi({ selectedQuoteId: e.target.value }));
+    root.querySelector('#qt-num')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, quoteNumber: e.target.value })));
+    root.querySelector('#qt-status')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, status: e.target.value })));
+    root.querySelector('#qt-recipient-link')?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val.startsWith('contact:')) {
+        const cid = val.slice('contact:'.length);
+        const c = store.state.contacts.find((x) => x.id === cid);
+        if (c) {
+          patchQt((q) => ({
+            ...q,
+            contactId: c.id,
+            clientId: null,
+            recipientCompany: c.company || '',
+            recipientName: c.name || '',
+            recipientEmail: c.email || '',
+            recipientPhone: c.phone || '',
+          }));
+        }
+      } else if (val.startsWith('client:')) {
+        const clid = val.slice('client:'.length);
+        const cl = store.state.clients.find((x) => x.id === clid);
+        if (cl) {
+          patchQt((q) => ({
+            ...q,
+            clientId: cl.id,
+            contactId: cl.contactId || null,
+            recipientCompany: cl.company || '',
+            recipientName: cl.name || '',
+            recipientEmail: cl.email || '',
+            recipientPhone: cl.phone || '',
+          }));
+        }
+      } else {
+        patchQt((q) => ({ ...q, contactId: null, clientId: null }));
+      }
+    });
+
+    root.querySelector('#qt-rec-company')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, recipientCompany: e.target.value })));
+    root.querySelector('#qt-rec-name')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, recipientName: e.target.value })));
+    root.querySelector('#qt-rec-email')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, recipientEmail: e.target.value })));
+    root.querySelector('#qt-rec-phone')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, recipientPhone: e.target.value })));
+    root.querySelector('#qt-title')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, title: e.target.value })));
+    root.querySelector('#qt-issue')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, issueDate: e.target.value })));
+    root.querySelector('#qt-valid')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, validUntil: e.target.value })));
+    root.querySelector('#qt-terms')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, terms: e.target.value })));
+    root.querySelector('#qt-notes')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, notes: e.target.value })));
+
+    const PRESETS = {
+      admin: { description: 'Admin & Client Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
+      setup: { description: 'Software & Systems Setup Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
+      project: { description: 'Project Build Fee (Staged Delivery)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
+      retainer: { description: 'Monthly Retainer & Support Fee', billingCycle: 'monthly', quantity: 1, unitPriceZar: 0 },
+    };
+
+    root.querySelectorAll('[data-qt-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-qt-preset');
+        const p = PRESETS[key];
+        if (!p) return;
+        patchQt((q) => ({
+          ...q,
+          items: [...(q.items || []), { id: `qit_${Date.now()}`, ...p }],
+        }));
+      });
+    });
+
+    root.querySelector('#qt-add-item')?.addEventListener('click', () => {
+      patchQt((q) => ({
+        ...q,
+        items: [...(q.items || []), { id: `qit_${Date.now()}`, description: 'Custom Service / Deliverable', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 }],
+      }));
+    });
+
+    root.querySelectorAll('[data-qitem-desc]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-qitem-desc'));
+        patchQt((q) => ({ ...q, items: q.items.map((it, k) => (k === idx ? { ...it, description: inp.value } : it)) }));
+      });
+    });
+    root.querySelectorAll('[data-qitem-cycle]').forEach((sel) => {
+      sel.addEventListener('change', () => {
+        const idx = Number(sel.getAttribute('data-qitem-cycle'));
+        patchQt((q) => ({ ...q, items: q.items.map((it, k) => (k === idx ? { ...it, billingCycle: sel.value } : it)) }));
+      });
+    });
+    root.querySelectorAll('[data-qitem-qty]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-qitem-qty'));
+        patchQt((q) => ({ ...q, items: q.items.map((it, k) => (k === idx ? { ...it, quantity: Number(inp.value) || 1 } : it)) }));
+      });
+    });
+    root.querySelectorAll('[data-qitem-price]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const idx = Number(inp.getAttribute('data-qitem-price'));
+        patchQt((q) => ({ ...q, items: q.items.map((it, k) => (k === idx ? { ...it, unitPriceZar: Number(inp.value) || 0 } : it)) }));
+      });
+    });
+    root.querySelectorAll('[data-del-qitem]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-del-qitem'));
+        patchQt((q) => ({ ...q, items: q.items.filter((_, k) => k !== idx) }));
+      });
+    });
+
+    root.querySelector('#qt-delete')?.addEventListener('click', () => {
+      store.update((s) => ({ ...s, quotes: (s.quotes || []).filter((q) => q.id !== qtId) }));
+      store.setUi({ financeTab: 'quotes', selectedQuoteId: null });
+      showToast('Quote deleted');
+    });
+    root.querySelector('#qt-print-pdf')?.addEventListener('click', () => window.print());
+  }
 }

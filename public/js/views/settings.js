@@ -1,14 +1,18 @@
-// Production Settings — Supabase Database Connection, Greenway Brand & SA EFT Banking, JSON Backup/Restore
+// Production Settings — Supabase Database Connection (Full-Table Sync + Live Diagnostics), Brand, SA EFT Banking & Backups
 
 import { esc, todayIso, formatTimeShort } from '../data.js';
-import { testSupabaseConnection, loadWorkspaceFromSupabase, saveWorkspaceToSupabase } from '../supabaseClient.js';
+import { testSupabaseConnection, loadWorkspaceFromSupabase } from '../supabaseClient.js';
 import { icon } from '../icons.js';
 import { store, showToast } from '../store.js';
 
 export function renderSettings() {
-  const { company, supabase, theme, contacts, projects, invoices } = store.state;
-  const totalRecords = (contacts?.length || 0) + (projects?.length || 0) + (invoices?.length || 0);
-  const sbConnected = Boolean(supabase?.url && supabase?.anonKey && supabase?.connected);
+  const { company, supabase, theme, contacts, projects, invoices, quotes = [] } = store.state;
+  const { syncState, syncError, syncWarning, syncSummary } = store.ui;
+  const totalRecords = (contacts?.length || 0) + (projects?.length || 0) + (invoices?.length || 0) + (quotes?.length || 0);
+  const sbConnected = Boolean(supabase?.url && supabase?.anonKey && supabase?.connected && !syncError);
+  const hasError = Boolean(syncError || supabase?.lastError);
+  const errText = syncError || supabase?.lastError || '';
+  const summaryText = syncSummary || supabase?.lastSyncSummary || '';
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
@@ -22,14 +26,14 @@ export function renderSettings() {
     <!-- Top KPI Metric Score Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Database Status</span><span class="badge ${sbConnected ? 'badge-brand' : 'badge-amber'}">${sbConnected ? 'Supabase Live' : 'Local Only'}</span></div>
-        <div class="kpi-value" style="font-size:20px">${sbConnected ? 'Connected' : 'Ready'}</div>
-        <div class="kpi-meta">${supabase?.lastSyncedAt ? `Last synced ${formatTimeShort(supabase.lastSyncedAt)}` : 'Paste Supabase URL & Anon Key below'}</div>
+        <div class="kpi-label"><span>Database Status</span><span class="badge ${hasError ? 'badge-red' : sbConnected ? 'badge-brand' : 'badge-amber'}">${hasError ? 'Sync Error' : sbConnected ? 'Supabase Live' : 'Local Only'}</span></div>
+        <div class="kpi-value" style="font-size:20px;color:${hasError ? 'var(--red)' : 'inherit'}">${hasError ? 'Action Needed' : sbConnected ? 'Connected' : 'Ready'}</div>
+        <div class="kpi-meta">${hasError ? 'See error details below' : supabase?.lastSyncedAt ? `Last synced ${formatTimeShort(supabase.lastSyncedAt)}` : 'Paste Supabase URL & Client Key below'}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Stored Records</span><span class="badge">Production</span></div>
         <div class="kpi-value">${totalRecords}</div>
-        <div class="kpi-meta">${contacts.length} leads · ${projects.length} projects · ${invoices.length} invoices</div>
+        <div class="kpi-meta">${contacts.length} leads · ${projects.length} projects · ${quotes.length} quotes · ${invoices.length} invoices</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Outreach Mode</span><span class="badge badge-brand">Zero APIs</span></div>
@@ -50,30 +54,49 @@ export function renderSettings() {
           <div class="card-header">
             <div>
               <h3 class="card-title">Supabase Production Database</h3>
-              <p class="card-subtitle">Run <code>supabase/schema.sql</code> in Supabase SQL Editor, then paste your Project URL & Anon Key.</p>
+              <p class="card-subtitle">Syncs both your workspace snapshot AND every table (<code>contacts</code>, <code>clients</code>, <code>projects</code>, <code>quotes</code>, <code>invoices</code>).</p>
             </div>
-            <span class="badge ${sbConnected ? 'badge-brand' : 'badge-sky'}">${sbConnected ? 'Synced' : 'PostgreSQL'}</span>
+            <span class="badge ${hasError ? 'badge-red' : sbConnected ? 'badge-brand' : 'badge-sky'}">${syncState === 'syncing' ? 'Syncing...' : hasError ? 'Error' : sbConnected ? 'Synced' : 'PostgreSQL'}</span>
           </div>
           <form id="set-sb-form" class="form-grid">
             <div class="field span-2">
               <label>Supabase Project URL</label>
-              <input class="input mono" name="url" value="${esc(supabase?.url || '')}" placeholder="https://your-project-id.supabase.co" />
+              <input class="input mono" name="url" value="${esc(supabase?.url || '')}" placeholder="https://lvzziohorsrmbicgsksq.supabase.co" />
             </div>
             <div class="field span-2">
-              <label>Supabase Anon Public Key</label>
-              <input class="input mono" type="password" name="anonKey" value="${esc(supabase?.anonKey || '')}" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
+              <label>Supabase Client Key (Publishable <code>sb_publishable_...</code> or Legacy <code>anon</code>)</label>
+              <input class="input mono" type="password" name="anonKey" value="${esc(supabase?.anonKey || '')}" placeholder="sb_publishable_... or eyJhbGciOi..." />
             </div>
           </form>
           <div class="flex flex-wrap gap-2 mt-3">
-            <button class="btn btn-primary btn-sm" id="sb-connect-btn">${icon('check')} Test & Save Connection</button>
+            <button class="btn btn-primary btn-sm" id="sb-connect-btn">${icon('check')} Test, Save & Sync All Tables</button>
+            <button class="btn btn-sm" id="sb-push-btn">${icon('upload')} Push All Data Now</button>
             <button class="btn btn-sm" id="sb-pull-btn">${icon('download')} Pull From Supabase</button>
-            <button class="btn btn-sm" id="sb-push-btn">${icon('upload')} Push To Supabase</button>
           </div>
-          <div class="text-xs text-muted mt-3" style="padding:10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border)">
+
+          ${hasError ? `
+            <div class="mt-3" style="padding:11px 12px;border-radius:8px;background:var(--red-soft);border:1px solid var(--red);color:var(--fg);font-size:12px;line-height:1.5">
+              <strong style="color:var(--red)">Supabase Sync Error:</strong><br />
+              <span class="mono" style="word-break:break-word">${esc(errText)}</span>
+            </div>
+          ` : summaryText ? `
+            <div class="mt-3" style="padding:10px 12px;border-radius:8px;background:var(--brand-soft);border:1px solid var(--brand);color:var(--fg);font-size:12px;line-height:1.5">
+              <strong style="color:var(--brand)">✓ Live Sync Verified:</strong> ${esc(summaryText)}
+              ${supabase?.lastSyncedAt ? `<span class="text-muted"> (${formatTimeShort(supabase.lastSyncedAt)})</span>` : ''}
+            </div>
+          ` : ''}
+
+          ${syncWarning ? `
+            <div class="mt-2" style="padding:9px 12px;border-radius:8px;background:var(--amber-soft);border:1px solid var(--amber);color:var(--fg);font-size:12px;line-height:1.45">
+              <strong style="color:var(--amber)">Note:</strong> ${esc(syncWarning)}
+            </div>
+          ` : ''}
+
+          <div class="text-xs text-muted mt-3" style="padding:10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);line-height:1.55">
             <strong>Setup Steps:</strong><br />
-            1. Open your Supabase dashboard → <strong>SQL Editor</strong> → New Query.<br />
-            2. Paste <code>supabase/schema.sql</code> from your repo and click <strong>Run</strong>.<br />
-            3. Go to <strong>Project Settings → API</strong>, copy Project URL &amp; anon key, paste above and click <strong>Test &amp; Save</strong>.
+            1. Open Supabase → <strong>SQL Editor</strong> → run <code>supabase/schema.sql</code>.<br />
+            2. Go to <strong>Project Settings → API Keys</strong>, copy your Project URL &amp; Publishable/Anon key.<br />
+            3. Paste above and click <strong>Test, Save &amp; Sync All Tables</strong> — your contacts, clients, projects, quotes &amp; invoices will appear directly inside Supabase Table Editor.
           </div>
         </div>
 
@@ -116,7 +139,7 @@ export function renderSettings() {
         <div class="card-header">
           <div>
             <h3 class="card-title">Greenway Solutions Brand & SA EFT Banking</h3>
-            <p class="card-subtitle">Auto-populates your ZAR Non-VAT PDF invoices & Client Status Portals</p>
+            <p class="card-subtitle">Auto-populates your Client Quotes, ZAR Non-VAT PDF invoices & Client Status Portals</p>
           </div>
         </div>
         <form id="set-company-form" class="form-grid">
@@ -130,7 +153,8 @@ export function renderSettings() {
           <div class="field"><label>Account Number</label><input class="input mono" name="accountNumber" value="${esc(company.accountNumber)}" /></div>
           <div class="field"><label>Branch Code</label><input class="input mono" name="branchCode" value="${esc(company.branchCode)}" /></div>
           <div class="field"><label>Invoice Prefix</label><input class="input mono" name="invoicePrefix" value="${esc(company.invoicePrefix)}" /></div>
-          <div class="field"><label>Account Type</label><input class="input" name="accountType" value="${esc(company.accountType)}" /></div>
+          <div class="field"><label>Quote Prefix</label><input class="input mono" name="quotePrefix" value="${esc(company.quotePrefix || 'QT-2026-')}" /></div>
+          <div class="field span-2"><label>Account Type</label><input class="input" name="accountType" value="${esc(company.accountType)}" /></div>
           <div class="field span-2"><label>Non-VAT Footer Notice</label><input class="input" name="taxNotice" value="${esc(company.taxNotice)}" /></div>
         </form>
         <div class="flex justify-end mt-3">
@@ -176,41 +200,87 @@ export function bindSettings(root) {
     const fd = new FormData(root.querySelector('#set-sb-form'));
     const url = String(fd.get('url') || '').trim();
     const anonKey = String(fd.get('anonKey') || '').trim();
-    const res = await testSupabaseConnection(url, anonKey);
-    store.update((s) => ({
-      ...s,
-      supabase: { url, anonKey, connected: res.ok, lastSyncedAt: res.ok ? new Date().toISOString() : null },
-    }));
-    showToast(res.message);
+    const btn = root.querySelector('#sb-connect-btn');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Testing & Syncing...';
+    }
+    const test = await testSupabaseConnection(url, anonKey);
+    if (!test.ok) {
+      store.state = {
+        ...store.state,
+        supabase: { url, anonKey, connected: false, lastError: test.message, lastSyncedAt: null, lastSyncSummary: '' },
+      };
+      store.ui.syncState = 'error';
+      store.ui.syncError = test.message;
+      store.persistLocalOnly();
+      store.emit();
+      showToast(test.message, true);
+      return;
+    }
+
+    // Save credentials first, then immediately push all existing local tables to Supabase
+    store.state = {
+      ...store.state,
+      supabase: { url, anonKey, connected: true, lastError: '', lastSyncedAt: new Date().toISOString(), lastSyncSummary: '' },
+    };
+    store.persistLocalOnly();
+    const sync = await store.syncNow({ quiet: true });
+    if (sync.ok) {
+      showToast(`Connected! ${sync.summary}`);
+    } else {
+      showToast(`Connected, but sync error: ${sync.error}`, true);
+    }
   });
 
   root.querySelector('#sb-pull-btn')?.addEventListener('click', async () => {
     const sb = store.state.supabase;
     if (!sb?.url || !sb?.anonKey) {
-      showToast('Enter and save your Supabase URL & Anon Key first');
+      showToast('Enter and save your Supabase URL & Client Key first', true);
       return;
     }
-    const remote = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
-    if (remote) {
-      store.update((s) => ({ ...remote, supabase: { ...s.supabase, connected: true, lastSyncedAt: new Date().toISOString() } }));
+    const res = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
+    if (!res.ok) {
+      store.ui.syncState = 'error';
+      store.ui.syncError = res.error;
+      store.emit();
+      showToast(`Pull failed: ${res.error}`, true);
+      return;
+    }
+    if (res.state) {
+      store.state = {
+        ...store.state,
+        ...res.state,
+        quotes: Array.isArray(res.state.quotes) ? res.state.quotes : [],
+        supabase: { ...store.state.supabase, connected: true, lastError: '', lastSyncedAt: new Date().toISOString() },
+      };
+      store.ui.syncState = 'synced';
+      store.ui.syncError = '';
+      store.persistLocalOnly();
+      store.emit();
       showToast('Pulled latest workspace from Supabase!');
     } else {
-      showToast('No remote snapshot found yet — push your workspace first.');
+      showToast('No remote snapshot found yet — click "Push All Data Now" first.');
     }
   });
 
   root.querySelector('#sb-push-btn')?.addEventListener('click', async () => {
-    const sb = store.state.supabase;
-    if (!sb?.url || !sb?.anonKey) {
-      showToast('Enter and save your Supabase URL & Anon Key first');
+    const fd = new FormData(root.querySelector('#set-sb-form'));
+    const url = String(fd.get('url') || '').trim();
+    const anonKey = String(fd.get('anonKey') || '').trim();
+    if (!url || !anonKey) {
+      showToast('Enter your Supabase URL & Client Key first', true);
       return;
     }
-    const res = await saveWorkspaceToSupabase(sb.url, sb.anonKey, store.state);
+    store.state = {
+      ...store.state,
+      supabase: { ...store.state.supabase, url, anonKey },
+    };
+    const res = await store.syncNow({ quiet: true });
     if (res.ok) {
-      store.update((s) => ({ ...s, supabase: { ...s.supabase, connected: true, lastSyncedAt: new Date().toISOString() } }));
-      showToast('Synced workspace to Supabase!');
+      showToast(res.summary || 'Synced all tables to Supabase!');
     } else {
-      showToast('Sync failed — verify URL, Anon Key & that schema.sql was executed.');
+      showToast(`Push failed: ${res.error}`, true);
     }
   });
 
@@ -238,7 +308,7 @@ export function bindSettings(root) {
         store.update(parsed);
         showToast('Imported backup successfully!');
       } catch (err) {
-        showToast(`Import failed: ${err.message}`);
+        showToast(`Import failed: ${err.message}`, true);
       }
     };
     reader.readAsText(file);

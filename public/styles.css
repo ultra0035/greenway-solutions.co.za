@@ -1197,37 +1197,360 @@ table.data-table tbody tr:hover {
 .font-semibold { font-weight: 600; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* ---------- Responsive ---------- */
+/* ---------- Mobile-Only Chrome (Strictly hidden on Desktop) ---------- */
+.sidebar-backdrop,
+.sidebar-close-btn,
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* ---------- Tablet & Small Laptop (<= 1180px) ---------- */
 @media (max-width: 1180px) {
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .inbox-layout { grid-template-columns: 240px minmax(0, 1fr); }
-  .inbox-pane.copilot-pane { grid-column: span 2; max-height: none; }
+  .inbox-layout {
+    grid-template-columns: 260px minmax(0, 1fr);
+    min-height: auto;
+  }
+  .inbox-pane.copilot-pane {
+    grid-column: span 2;
+    max-height: none;
+  }
   .grid-main-side { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 860px) {
+/* ---------- Tablet Portrait & Large Mobile (<= 900px) ---------- */
+@media (max-width: 900px) {
+  html, body { overflow-x: hidden; }
+
   .bos-shell { grid-template-columns: 1fr; }
+
   .bos-sidebar {
     position: fixed;
-    left: -270px;
-    width: 260px;
-    transition: left 0.2s ease;
+    top: 0;
+    bottom: 0;
+    left: -286px;
+    width: 276px;
+    height: 100dvh;
+    z-index: 60;
+    transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1);
     box-shadow: var(--shadow-lg);
   }
   .bos-sidebar.open { left: 0; }
-  .mobile-menu-btn { display: inline-flex; }
-  .grid-2, .grid-3, .form-grid { grid-template-columns: 1fr; }
+
+  .sidebar-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(4, 8, 6, 0.62);
+    backdrop-filter: blur(3px);
+    z-index: 50;
+  }
+
+  .sidebar-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--fg-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    flex-shrink: 0;
+  }
+
+  .bos-topbar {
+    padding: 0 14px;
+    height: 56px;
+  }
+
+  .bos-content {
+    padding: 16px 14px 48px;
+  }
+
+  .grid-2, .grid-3, .form-grid {
+    grid-template-columns: 1fr;
+  }
   .form-grid .span-2 { grid-column: span 1; }
-  .inbox-layout { grid-template-columns: 1fr; }
-  .inbox-pane.copilot-pane { grid-column: span 1; }
-  .bos-content { padding: 16px 14px 40px; }
-  .bos-topbar { padding: 0 14px; }
+
+  /* Outreach & Reply Desk — fluid vertical flow without trapped scrollboxes */
+  .inbox-layout {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .inbox-pane,
+  .inbox-pane.copilot-pane {
+    grid-column: span 1;
+    max-height: none;
+  }
+  .inbox-list {
+    max-height: 230px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .chat-stream {
+    max-height: 380px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .channel-switcher {
+    width: 100%;
+  }
+  .channel-tab {
+    min-height: 42px;
+    padding: 8px 12px;
+  }
+
+  /* Smooth touch Kanban & Stage Stepper */
+  .kanban-board {
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    padding-bottom: 12px;
+  }
+  .kanban-col {
+    scroll-snap-align: start;
+    max-height: 68vh;
+  }
+  .stage-stepper {
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .stage-stepper::-webkit-scrollbar { display: none; }
+
+  /* Tables scroll smoothly on touch */
+  .table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+  table.data-table th,
+  table.data-table td {
+    padding: 9px 10px;
+    white-space: nowrap;
+  }
+
+  /* Invoice A4 preview adapts cleanly */
+  .invoice-sheet {
+    padding: 20px 18px;
+    overflow-x: auto;
+  }
+}
+
+/* ---------- Mobile Phones (<= 640px) ---------- */
+@media (max-width: 640px) {
+  .bos-content {
+    padding: 14px 12px 88px; /* breathing room above fixed bottom tab bar */
+  }
+
+  .topbar-sub { display: none; }
+  .topbar-title { font-size: 15px; }
+
+  /* Compact 2x2 KPI Grid fits above the fold on phones */
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .kpi-card {
+    padding: 12px 13px;
+    gap: 4px;
+    border-radius: 10px;
+  }
+  .kpi-label {
+    font-size: 11px;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .kpi-label .badge {
+    font-size: 9.5px;
+    padding: 1px 6px;
+  }
+  .kpi-value {
+    font-size: 18px;
+  }
+  .kpi-meta {
+    font-size: 11px;
+    line-height: 1.35;
+  }
+
+  .card {
+    padding: 14px;
+    border-radius: 11px;
+  }
+  .card-header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* Prevent iOS Safari auto-zoom on form fields & improve tap targets */
+  .input, .select, .textarea {
+    font-size: 16px;
+    padding: 9px 11px;
+  }
+  .btn {
+    min-height: 36px;
+  }
+  .btn-sm {
+    min-height: 34px;
+  }
+  .btn-xs {
+    min-height: 30px;
+    padding: 4px 9px;
+  }
+
+  /* Full-width filter controls on mobile */
+  #contacts-search,
+  #contacts-platform,
+  #contacts-stage,
+  #pipe-sort {
+    width: 100% !important;
+    max-width: none !important;
+  }
+
+  /* Kanban cards fill phone width comfortably with peek */
+  .kanban-col {
+    min-width: 82vw;
+    width: 82vw;
+    max-width: 320px;
+    scroll-snap-align: center;
+  }
+
+  /* Compact Mobile Calendar Month Grid — all 7 days MON-SUN fit flush */
+  .cal-layout .card {
+    padding: 10px 8px;
+  }
+  .cal-layout .card-title {
+    min-width: auto !important;
+    font-size: 14px;
+  }
+  .cal-grid {
+    width: 100%;
+  }
+  .cal-day-head {
+    padding: 6px 1px;
+    font-size: 9.5px;
+    letter-spacing: 0.02em;
+  }
+  .cal-cell {
+    min-width: 0;
+    min-height: 58px;
+    padding: 3px 2px;
+    gap: 2px;
+    overflow: hidden;
+  }
+  .cal-day-num {
+    width: 20px;
+    height: 20px;
+    font-size: 11px;
+  }
+  .cal-quick-add {
+    display: none; /* Use the Selected Day panel "+ Add" button on narrow phones */
+  }
+  .cal-event {
+    font-size: 9px;
+    padding: 2px 3px;
+    border-left-width: 2px;
+  }
+
+  /* Mobile Modals & Toasts */
+  .modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+  .modal-box,
+  .modal-box.wide {
+    width: 100%;
+    max-height: 90dvh;
+    border-radius: 16px 16px 12px 12px;
+  }
+  .modal-head, .modal-body, .modal-foot {
+    padding: 14px 15px;
+  }
+  #toast-root {
+    left: 12px;
+    right: 12px;
+    bottom: 74px;
+  }
+  .toast {
+    width: 100%;
+  }
+
+  /* Invoice Sheet Mobile Fit */
+  .invoice-sheet {
+    padding: 16px 14px;
+  }
+  .invoice-sheet table {
+    min-width: 440px;
+  }
+
+  /* Client Portal Mobile */
+  .portal-wrap {
+    padding: 16px 12px 48px;
+  }
+
+  /* Native-Style Fixed Bottom Quick-Nav Bar (Mobile Only) */
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 45;
+    background: var(--bg-subtle);
+    border-top: 1px solid var(--border-strong);
+    padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+    backdrop-filter: blur(10px);
+  }
+  .mobile-tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 5px 2px;
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    position: relative;
+    border-radius: 8px;
+  }
+  .mobile-tab.active {
+    color: var(--brand);
+    background: var(--brand-soft);
+  }
+  .mobile-tab-dot {
+    position: absolute;
+    top: 3px;
+    right: 18%;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #1b1200;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 800;
+    display: grid;
+    place-items: center;
+  }
 }
 
 /* ---------- Print PDF Rules (ZAR Non-VAT Invoice) ---------- */
 @media print {
   body { background: #ffffff !important; color: #0f1f18 !important; }
-  .bos-sidebar, .bos-topbar, .no-print, #modal-root, #toast-root { display: none !important; }
+  .bos-sidebar, .bos-topbar, .mobile-bottom-nav, .sidebar-backdrop, .no-print, #modal-root, #toast-root { display: none !important; }
   .bos-shell { display: block !important; }
   .bos-content { padding: 0 !important; max-width: none !important; }
   .invoice-sheet {
