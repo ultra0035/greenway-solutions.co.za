@@ -81,8 +81,33 @@ class BosStore {
     return createEmptyState();
   }
 
-  async hydrateRemote() {
-    const sb = this.state.supabase;
+  async hydrateRemote({ silent = false } = {}) {
+    let sb = this.state.supabase;
+
+    // Auto-connect on Mobile, Tablet, or any new device using Vercel /api/config (SUPABASE_URL + SUPABASE_ANON_KEY)
+    if (!sb?.url || !sb?.anonKey) {
+      try {
+        const cfgRes = await fetch('/api/config');
+        if (cfgRes.ok) {
+          const cfg = await cfgRes.json();
+          if (cfg?.supabaseUrl && cfg?.supabaseAnonKey) {
+            sb = {
+              ...(sb || {}),
+              url: cfg.supabaseUrl,
+              anonKey: cfg.supabaseAnonKey,
+            };
+            this.state = {
+              ...this.state,
+              supabase: sb,
+            };
+            this.persistLocalOnly();
+          }
+        }
+      } catch {
+        // Offline or local-only mode; ignore
+      }
+    }
+
     if (!sb?.url || !sb?.anonKey) return;
 
     const localCount = countWorkspaceRecords(this.state);
@@ -102,14 +127,22 @@ class BosStore {
 
     const remoteCount = countWorkspaceRecords(res.state);
 
-    // Protect local work: if local has records and remote snapshot is empty/missing, push local up!
+    // Protect local work: if local has records and remote DB is completely empty, push local up!
     if ((!res.state || remoteCount === 0) && localCount > 0) {
       await this.syncNow({ quiet: true });
       return;
     }
 
-    if (res.state) {
+    if (res.state && remoteCount > 0) {
       const base = createEmptyState();
+      const summaryParts = [];
+      if (res.state.contacts?.length) summaryParts.push(`${res.state.contacts.length} contacts`);
+      if (res.state.clients?.length) summaryParts.push(`${res.state.clients.length} clients`);
+      if (res.state.projects?.length) summaryParts.push(`${res.state.projects.length} projects`);
+      if (res.state.quotes?.length) summaryParts.push(`${res.state.quotes.length} quotes`);
+      if (res.state.invoices?.length) summaryParts.push(`${res.state.invoices.length} invoices`);
+      const summary = `Loaded from Supabase (${res.source === 'tables' ? 'SQL tables' : 'live sync'}): ${summaryParts.join(', ')}`;
+
       const merged = {
         ...base,
         ...res.state,
@@ -120,16 +153,109 @@ class BosStore {
           ...sb,
           connected: true,
           lastError: '',
+          lastSyncSummary: summary,
           lastSyncedAt: new Date().toISOString(),
         },
       };
       const check = runFourDayFollowUpCheck(merged);
       this.state = check.state;
+      if (!this.ui.inboxContactId && this.state.contacts[0]) {
+        this.ui.inboxContactId = this.state.contacts[0].id;
+      }
       this.ui.syncState = 'synced';
       this.ui.syncError = '';
+      this.ui.syncSummary = summary;
       this.persistLocalOnly();
       this.emit();
+
+      // If recovered from normalized SQL tables because snapshot was empty/stale, heal the snapshot now
+      if (res.source === 'tables') {
+        await this.syncNow({ quiet: true });
+      } else if (!silent && localCount === 0) {
+        showToast(summary);
+      }
     }
+  }
+
+  /**
+   * Smart connect: NEVER pushes an empty mobile/new-device state over an existing Supabase database.
+   * Pulls from Supabase first if remote has records and this device is empty.
+   */
+  async connectAndSync(url, anonKey) {
+    const localCount = countWorkspaceRecords(this.state);
+    this.state = {
+      ...this.state,
+      supabase: {
+        ...this.state.supabase,
+        url,
+        anonKey,
+        connected: true,
+        lastError: '',
+      },
+    };
+    this.persistLocalOnly();
+
+    const remoteRes = await loadWorkspaceFromSupabase(url, anonKey);
+    if (!remoteRes.ok) {
+      this.ui.syncState = 'error';
+      this.ui.syncError = remoteRes.error;
+      this.state = {
+        ...this.state,
+        supabase: { ...this.state.supabase, connected: false, lastError: remoteRes.error },
+      };
+      this.persistLocalOnly();
+      this.emit();
+      return { ok: false, error: remoteRes.error };
+    }
+
+    const remoteCount = countWorkspaceRecords(remoteRes.state);
+
+    // If Supabase already has records and this device is empty (or has fewer records), PULL instead of overwriting!
+    if (remoteRes.state && remoteCount > 0 && (localCount === 0 || remoteCount >= localCount)) {
+      const base = createEmptyState();
+      const summaryParts = [];
+      if (remoteRes.state.contacts?.length) summaryParts.push(`${remoteRes.state.contacts.length} contacts`);
+      if (remoteRes.state.clients?.length) summaryParts.push(`${remoteRes.state.clients.length} clients`);
+      if (remoteRes.state.projects?.length) summaryParts.push(`${remoteRes.state.projects.length} projects`);
+      if (remoteRes.state.quotes?.length) summaryParts.push(`${remoteRes.state.quotes.length} quotes`);
+      if (remoteRes.state.invoices?.length) summaryParts.push(`${remoteRes.state.invoices.length} invoices`);
+      const summary = `Loaded from Supabase: ${summaryParts.join(', ')}`;
+
+      const merged = {
+        ...base,
+        ...remoteRes.state,
+        company: { ...base.company, ...(remoteRes.state.company || {}) },
+        quotes: Array.isArray(remoteRes.state.quotes) ? remoteRes.state.quotes : [],
+        supabase: {
+          ...base.supabase,
+          url,
+          anonKey,
+          connected: true,
+          lastError: '',
+          lastSyncSummary: summary,
+          lastSyncedAt: new Date().toISOString(),
+        },
+      };
+      const check = runFourDayFollowUpCheck(merged);
+      this.state = check.state;
+      if (!this.ui.inboxContactId && this.state.contacts[0]) {
+        this.ui.inboxContactId = this.state.contacts[0].id;
+      }
+      this.ui.syncState = 'synced';
+      this.ui.syncError = '';
+      this.ui.syncSummary = summary;
+      this.persistLocalOnly();
+      this.emit();
+
+      if (remoteRes.source === 'tables') {
+        await this.syncNow({ quiet: true });
+      }
+      return { ok: true, action: 'pulled', summary };
+    }
+
+    // Otherwise this device has newer/more data (or remote is empty) -> push local up to Supabase!
+    const pushRes = await this.syncNow({ quiet: true });
+    return { ...pushRes, action: 'pushed' };
   }
 
   async syncNow({ quiet = false } = {}) {

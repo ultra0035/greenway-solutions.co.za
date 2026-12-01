@@ -247,3 +247,13 @@ parseInitialRoute();
 store.subscribe(renderApp);
 renderApp();
 store.hydrateRemote();
+
+// Keep mobile & desktop automatically up to date when returning to the app tab
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (store.state.supabase?.url && store.state.supabase?.anonKey) {
+    store.hydrateRemote({ silent: true });
+  }
+});

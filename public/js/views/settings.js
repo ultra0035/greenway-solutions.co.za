@@ -93,10 +93,8 @@ export function renderSettings() {
           ` : ''}
 
           <div class="text-xs text-muted mt-3" style="padding:10px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border);line-height:1.55">
-            <strong>Setup Steps:</strong><br />
-            1. Open Supabase → <strong>SQL Editor</strong> → run <code>supabase/schema.sql</code>.<br />
-            2. Go to <strong>Project Settings → API Keys</strong>, copy your Project URL &amp; Publishable/Anon key.<br />
-            3. Paste above and click <strong>Test, Save &amp; Sync All Tables</strong> — your contacts, clients, projects, quotes &amp; invoices will appear directly inside Supabase Table Editor.
+            <strong>Auto-Sync Across Mobile, Tablet &amp; Desktop (Recommended):</strong><br />
+            Add <code class="mono">SUPABASE_URL</code> and <code class="mono">SUPABASE_ANON_KEY</code> inside <strong>Vercel → Settings → Environment Variables</strong> and redeploy — every phone/tablet/laptop will automatically load your live Supabase database with zero login/pasting needed.
           </div>
         </div>
 
@@ -219,27 +217,25 @@ export function bindSettings(root) {
       return;
     }
 
-    // Save credentials first, then immediately push all existing local tables to Supabase
-    store.state = {
-      ...store.state,
-      supabase: { url, anonKey, connected: true, lastError: '', lastSyncedAt: new Date().toISOString(), lastSyncSummary: '' },
-    };
-    store.persistLocalOnly();
-    const sync = await store.syncNow({ quiet: true });
+    // Smart pull-first connect: loads remote database automatically on mobile/new devices,
+    // and only pushes when this device has data and Supabase is empty.
+    const sync = await store.connectAndSync(url, anonKey);
     if (sync.ok) {
-      showToast(`Connected! ${sync.summary}`);
+      showToast(`Connected! ${sync.summary || 'Synced cleanly with Supabase'}`);
     } else {
       showToast(`Connected, but sync error: ${sync.error}`, true);
     }
   });
 
   root.querySelector('#sb-pull-btn')?.addEventListener('click', async () => {
-    const sb = store.state.supabase;
-    if (!sb?.url || !sb?.anonKey) {
-      showToast('Enter and save your Supabase URL & Client Key first', true);
+    const fd = new FormData(root.querySelector('#set-sb-form'));
+    const url = String(fd.get('url') || store.state.supabase?.url || '').trim();
+    const anonKey = String(fd.get('anonKey') || store.state.supabase?.anonKey || '').trim();
+    if (!url || !anonKey) {
+      showToast('Enter your Supabase URL & Client Key first', true);
       return;
     }
-    const res = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);
+    const res = await loadWorkspaceFromSupabase(url, anonKey);
     if (!res.ok) {
       store.ui.syncState = 'error';
       store.ui.syncError = res.error;
@@ -252,15 +248,24 @@ export function bindSettings(root) {
         ...store.state,
         ...res.state,
         quotes: Array.isArray(res.state.quotes) ? res.state.quotes : [],
-        supabase: { ...store.state.supabase, connected: true, lastError: '', lastSyncedAt: new Date().toISOString() },
+        supabase: {
+          ...store.state.supabase,
+          url,
+          anonKey,
+          connected: true,
+          lastError: '',
+          lastSyncSummary: `Pulled from Supabase (${res.source === 'tables' ? 'SQL tables' : 'live sync'}): ${res.state.contacts?.length || 0} contacts, ${res.state.clients?.length || 0} clients, ${res.state.projects?.length || 0} projects`,
+          lastSyncedAt: new Date().toISOString(),
+        },
       };
       store.ui.syncState = 'synced';
       store.ui.syncError = '';
+      store.ui.syncSummary = store.state.supabase.lastSyncSummary;
       store.persistLocalOnly();
       store.emit();
-      showToast('Pulled latest workspace from Supabase!');
+      showToast(store.state.supabase.lastSyncSummary);
     } else {
-      showToast('No remote snapshot found yet — click "Push All Data Now" first.');
+      showToast('No records found in Supabase yet — click "Push All Data Now" from your main device first.');
     }
   });
 

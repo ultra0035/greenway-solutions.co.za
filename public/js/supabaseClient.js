@@ -182,24 +182,381 @@ export async function testSupabaseConnection(url, anonKey) {
   }
 }
 
-export async function loadWorkspaceFromSupabase(url, anonKey) {
-  const base = cleanUrl(url);
-  if (!base || !anonKey) return { ok: false, state: null, error: 'Missing Supabase URL or Client Key.' };
+function countStateRecords(st) {
+  if (!st) return 0;
+  return (
+    (st.contacts?.length || 0) +
+    (st.clients?.length || 0) +
+    (st.projects?.length || 0) +
+    (st.invoices?.length || 0) +
+    (st.quotes?.length || 0) +
+    (st.meetings?.length || 0)
+  );
+}
+
+async function fetchTableRows(base, anonKey, table, orderParam = '') {
+  const qs = orderParam ? `select=*&order=${encodeURIComponent(orderParam)}` : 'select=*';
   try {
-    const res = await fetch(`${base}/rest/v1/bos_workspace_snapshot?id=eq.founder-main&select=state,updated_at`, {
+    const res = await fetch(`${base}/rest/v1/${table}?${qs}`, {
       method: 'GET',
       headers: buildAuthHeaders(anonKey),
     });
-    if (!res.ok) {
-      return { ok: false, state: null, error: await parseSupabaseError(res) };
-    }
+    if (!res.ok) return { ok: false, rows: [], status: res.status };
     const rows = await res.json();
-    if (Array.isArray(rows) && rows[0]?.state && Array.isArray(rows[0].state.contacts)) {
-      return { ok: true, state: rows[0].state, updatedAt: rows[0].updated_at || null, error: '' };
+    return { ok: true, rows: Array.isArray(rows) ? rows : [], status: res.status };
+  } catch {
+    return { ok: false, rows: [], status: 0 };
+  }
+}
+
+/**
+ * Reconstructs a complete BOS workspace state directly from the normalized PostgreSQL tables.
+ * Guarantees mobile/tablet/new devices always render what's inside Supabase even if bos_workspace_snapshot is empty/stale.
+ */
+export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null) {
+  const baseCompany = fallbackSnapshot?.company || {};
+  const cs = (tables.company_settings || [])[0];
+  const company = {
+    name: cs?.name || baseCompany.name || 'Greenway Solutions',
+    tagline: cs?.tagline || baseCompany.tagline || 'Bringing ideas to life',
+    founderName: cs?.founder_name || baseCompany.founderName || 'Founder',
+    email: cs?.email ?? baseCompany.email ?? '',
+    phone: cs?.phone ?? baseCompany.phone ?? '',
+    website: cs?.website ?? baseCompany.website ?? 'https://greenway-solutions.co.za',
+    address: cs?.address ?? baseCompany.address ?? 'South Africa',
+    bankName: cs?.bank_name ?? baseCompany.bankName ?? '',
+    accountHolder: cs?.account_holder || baseCompany.accountHolder || 'Greenway Solutions',
+    accountNumber: cs?.account_number ?? baseCompany.accountNumber ?? '',
+    branchCode: cs?.branch_code ?? baseCompany.branchCode ?? '',
+    accountType: cs?.account_type || baseCompany.accountType || 'Business Cheque',
+    invoicePrefix: cs?.invoice_prefix || baseCompany.invoicePrefix || 'GW-2026-',
+    quotePrefix: cs?.quote_prefix || baseCompany.quotePrefix || 'QT-2026-',
+    taxNotice:
+      cs?.tax_notice ||
+      baseCompany.taxNotice ||
+      'Non-VAT Registered Vendor (Turnover under R1,000,000 threshold — No VAT charged)',
+  };
+
+  const contacts = (tables.contacts || []).map((c) => ({
+    id: c.id,
+    name: c.name || c.company || 'Lead',
+    company: c.company || c.name || 'Company',
+    industry: c.industry || 'General',
+    phone: c.phone || '',
+    email: c.email || '',
+    website: c.website || '',
+    platform: c.platform || 'Manual',
+    handle: c.handle || '',
+    likes: Number(c.likes) || 0,
+    followers: Number(c.followers) || 0,
+    extractedInfo: c.extracted_info || '',
+    opportunityFlags: Array.isArray(c.opportunity_flags) ? c.opportunity_flags : [],
+    heatScore: c.heat_score || 'Warm',
+    saveDate: c.save_date || todayFallback(),
+    stage: c.stage || '1st Outreach',
+    dealValueZar: Number(c.deal_value_zar) || 0,
+    outboundCount: Number(c.outbound_count) || 0,
+    lastOutboundAt: c.last_outbound_at || null,
+    lastInboundAt: c.last_inbound_at || null,
+    notes: c.notes || '',
+  }));
+
+  const messages = (tables.outreach_messages || []).map((m) => ({
+    id: m.id,
+    contactId: m.contact_id,
+    channel: m.channel || 'whatsapp',
+    direction: m.direction || 'outbound',
+    status: m.status || 'sent',
+    subject: m.subject || undefined,
+    body: m.body || '',
+    automationNote: m.automation_note || undefined,
+    sentAt: m.sent_at || m.created_at || new Date().toISOString(),
+  }));
+
+  const meetings = (tables.meetings || []).map((mt) => ({
+    id: mt.id,
+    contactId: mt.contact_id || undefined,
+    title: mt.title || 'Discovery Call',
+    date: mt.meeting_date || todayFallback(),
+    time: mt.meeting_time || '10:00',
+    durationMin: Number(mt.duration_min) || 30,
+    channel: mt.channel || 'Google Meet',
+    link: mt.link || '',
+    notes: mt.notes || '',
+    status: mt.status || 'Scheduled',
+  }));
+
+  const clients = (tables.clients || []).map((cl) => ({
+    id: cl.id,
+    contactId: cl.contact_id || undefined,
+    name: cl.name || cl.company || 'Client',
+    company: cl.company || cl.name || 'Company',
+    email: cl.email || '',
+    phone: cl.phone || '',
+    industry: cl.industry || 'General',
+    since: cl.since || todayFallback(),
+    notes: cl.notes || '',
+  }));
+
+  const stagesByProj = new Map();
+  for (const st of tables.project_payment_stages || []) {
+    const arr = stagesByProj.get(st.project_id) || [];
+    arr.push({
+      id: st.id,
+      stageOrder: Number(st.stage_order) || arr.length + 1,
+      label: st.label || `Stage ${arr.length + 1}`,
+      amountZar: Number(st.amount_zar) || 0,
+      dueDate: st.due_date || '',
+      status: st.status || 'Pending',
+    });
+    stagesByProj.set(st.project_id, arr);
+  }
+  for (const arr of stagesByProj.values()) arr.sort((a, b) => a.stageOrder - b.stageOrder);
+
+  const tasksByProj = new Map();
+  for (const tk of tables.project_tasks || []) {
+    const arr = tasksByProj.get(tk.project_id) || [];
+    arr.push({
+      id: tk.id,
+      title: tk.title || 'Task',
+      column: tk.column_name || 'Backlog',
+      priority: tk.priority || 'Medium',
+      dueDate: tk.due_date || '',
+      clientVisible: tk.client_visible !== false,
+    });
+    tasksByProj.set(tk.project_id, arr);
+  }
+
+  const timeByProj = new Map();
+  for (const te of tables.project_time_entries || []) {
+    const arr = timeByProj.get(te.project_id) || [];
+    arr.push({
+      id: te.id,
+      taskTitle: te.task_title || 'Work Session',
+      date: te.entry_date || todayFallback(),
+      durationSec: Number(te.duration_sec) || 0,
+      note: te.note || '',
+    });
+    timeByProj.set(te.project_id, arr);
+  }
+
+  const attByProj = new Map();
+  for (const att of tables.project_attachments || []) {
+    const arr = attByProj.get(att.project_id) || [];
+    arr.push({
+      id: att.id,
+      name: att.name || 'File',
+      storagePath: att.storage_path || undefined,
+      sizeLabel: att.size_label || '',
+      mimeType: att.mime_type || 'application/octet-stream',
+      uploadedAt: att.uploaded_at || todayFallback(),
+      clientVisible: att.client_visible !== false,
+    });
+    attByProj.set(att.project_id, arr);
+  }
+
+  const projects = (tables.projects || []).map((p) => ({
+    id: p.id,
+    clientId: p.client_id,
+    name: p.name || 'Client Project',
+    status: p.status || 'Current',
+    billingType: p.billing_type || 'once_off',
+    summary: p.summary || '',
+    startDate: p.start_date || todayFallback(),
+    targetEndDate: p.target_end_date || '',
+    adminOnboardFeeZar: Number(p.admin_onboard_fee_zar) || 0,
+    softwareSetupFeeZar: Number(p.software_setup_fee_zar) || 0,
+    projectFeeZar: Number(p.project_fee_zar) || 0,
+    monthlyFeeZar: Number(p.monthly_fee_zar) || 0,
+    billingDay: p.billing_day ? Number(p.billing_day) : 1,
+    retainerStatus: p.retainer_status || 'Active',
+    lastInvoicedMonth: p.last_invoiced_month || undefined,
+    portalEnabled: p.portal_enabled !== false,
+    portalMessage: p.portal_message || '',
+    paymentStages: stagesByProj.get(p.id) || [],
+    tasks: tasksByProj.get(p.id) || [],
+    timeEntries: timeByProj.get(p.id) || [],
+    attachments: attByProj.get(p.id) || [],
+  }));
+
+  const invItemsByInv = new Map();
+  for (const it of tables.invoice_items || []) {
+    const arr = invItemsByInv.get(it.invoice_id) || [];
+    arr.push({
+      id: it.id,
+      description: it.description || 'Service',
+      quantity: Number(it.quantity) || 1,
+      unitPriceZar: Number(it.unit_price_zar) || 0,
+    });
+    invItemsByInv.set(it.invoice_id, arr);
+  }
+
+  const invoices = (tables.invoices || []).map((inv) => ({
+    id: inv.id,
+    invoiceNumber: inv.invoice_number,
+    clientId: inv.client_id,
+    projectId: inv.project_id || undefined,
+    paymentStageId: inv.payment_stage_id || undefined,
+    isRetainerInvoice: Boolean(inv.is_retainer_invoice),
+    issueDate: inv.issue_date || todayFallback(),
+    dueDate: inv.due_date || todayFallback(),
+    status: inv.status || 'Draft',
+    paidDate: inv.paid_date || undefined,
+    notes: inv.notes || '',
+    items: invItemsByInv.get(inv.id) || [],
+  }));
+
+  const qItemsByQuote = new Map();
+  for (const it of tables.quote_items || []) {
+    const arr = qItemsByQuote.get(it.quote_id) || [];
+    arr.push({
+      id: it.id,
+      description: it.description || 'Quoted Service',
+      billingCycle: it.billing_cycle || 'once_off',
+      quantity: Number(it.quantity) || 1,
+      unitPriceZar: Number(it.unit_price_zar) || 0,
+    });
+    qItemsByQuote.set(it.quote_id, arr);
+  }
+
+  const quotes = (tables.quotes || []).map((qt) => ({
+    id: qt.id,
+    quoteNumber: qt.quote_number,
+    contactId: qt.contact_id || null,
+    clientId: qt.client_id || null,
+    recipientCompany: qt.recipient_company || '',
+    recipientName: qt.recipient_name || '',
+    recipientEmail: qt.recipient_email || '',
+    recipientPhone: qt.recipient_phone || '',
+    title: qt.title || 'Project Pricing Quotation',
+    billingModel: qt.billing_model || 'once_off',
+    issueDate: qt.issue_date || todayFallback(),
+    validUntil: qt.valid_until || todayFallback(),
+    status: qt.status || 'Draft',
+    terms: qt.terms || '',
+    notes: qt.notes || '',
+    convertedInvoiceId: qt.converted_invoice_id || null,
+    items: qItemsByQuote.get(qt.id) || [],
+  }));
+
+  const automationLog = (tables.activity_logs || []).map((lg) => ({
+    id: lg.id,
+    text: lg.text || '',
+    timestamp: lg.created_at || new Date().toISOString(),
+  }));
+
+  return {
+    version: 3,
+    theme: cs?.theme || fallbackSnapshot?.theme || 'dark',
+    company,
+    contacts,
+    messages,
+    meetings,
+    clients,
+    projects,
+    invoices,
+    quotes: quotes.length ? quotes : (fallbackSnapshot?.quotes || []),
+    leadSorterQueue: fallbackSnapshot?.leadSorterQueue || [],
+    automationLog,
+  };
+}
+
+export async function loadWorkspaceFromSupabase(url, anonKey) {
+  const base = cleanUrl(url);
+  if (!base || !anonKey) return { ok: false, state: null, source: 'none', error: 'Missing Supabase URL or Client Key.' };
+  try {
+    // Load BOTH the snapshot AND all normalized PostgreSQL tables in parallel
+    const [
+      snapRes,
+      companyRes,
+      contactsRes,
+      messagesRes,
+      meetingsRes,
+      clientsRes,
+      projectsRes,
+      stagesRes,
+      tasksRes,
+      timeRes,
+      attRes,
+      invRes,
+      invItemsRes,
+      quotesRes,
+      quoteItemsRes,
+      logsRes,
+    ] = await Promise.all([
+      fetch(`${base}/rest/v1/bos_workspace_snapshot?id=eq.founder-main&select=state,updated_at`, {
+        method: 'GET',
+        headers: buildAuthHeaders(anonKey),
+      }),
+      fetchTableRows(base, anonKey, 'company_settings'),
+      fetchTableRows(base, anonKey, 'contacts', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'outreach_messages', 'sent_at.asc'),
+      fetchTableRows(base, anonKey, 'meetings', 'meeting_date.asc'),
+      fetchTableRows(base, anonKey, 'clients', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'projects', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'project_payment_stages', 'stage_order.asc'),
+      fetchTableRows(base, anonKey, 'project_tasks', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'project_time_entries', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'project_attachments', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'invoices', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'invoice_items'),
+      fetchTableRows(base, anonKey, 'quotes', 'created_at.asc'),
+      fetchTableRows(base, anonKey, 'quote_items'),
+      fetchTableRows(base, anonKey, 'activity_logs', 'created_at.desc'),
+    ]);
+
+    if (!snapRes.ok && !contactsRes.ok) {
+      return { ok: false, state: null, source: 'none', error: await parseSupabaseError(snapRes) };
     }
-    return { ok: true, state: null, updatedAt: null, error: '' };
+
+    let snapshotState = null;
+    let updatedAt = null;
+    if (snapRes.ok) {
+      const snapRows = await snapRes.json();
+      if (Array.isArray(snapRows) && snapRows[0]?.state && Array.isArray(snapRows[0].state.contacts)) {
+        snapshotState = snapRows[0].state;
+        updatedAt = snapRows[0].updated_at || null;
+      }
+    }
+
+    const tableState = reconstructStateFromTables(
+      {
+        company_settings: companyRes.rows,
+        contacts: contactsRes.rows,
+        outreach_messages: messagesRes.rows,
+        meetings: meetingsRes.rows,
+        clients: clientsRes.rows,
+        projects: projectsRes.rows,
+        project_payment_stages: stagesRes.rows,
+        project_tasks: tasksRes.rows,
+        project_time_entries: timeRes.rows,
+        project_attachments: attRes.rows,
+        invoices: invRes.rows,
+        invoice_items: invItemsRes.rows,
+        quotes: quotesRes.rows,
+        quote_items: quoteItemsRes.rows,
+        activity_logs: logsRes.rows,
+      },
+      snapshotState
+    );
+
+    const snapCount = countStateRecords(snapshotState);
+    const tableCount = countStateRecords(tableState);
+
+    // If the normalized SQL tables have MORE records (e.g., an empty phone overwrote snapshot),
+    // recover straight from the SQL tables!
+    if (tableCount > snapCount) {
+      return { ok: true, state: tableState, source: 'tables', updatedAt, error: '' };
+    }
+    if (snapshotState && snapCount > 0) {
+      return { ok: true, state: snapshotState, source: 'snapshot', updatedAt, error: '' };
+    }
+    if (tableCount > 0) {
+      return { ok: true, state: tableState, source: 'tables', updatedAt, error: '' };
+    }
+    return { ok: true, state: snapshotState, source: 'empty', updatedAt, error: '' };
   } catch (err) {
-    return { ok: false, state: null, error: `Network error: ${err.message}` };
+    return { ok: false, state: null, source: 'none', error: `Network error: ${err.message}` };
   }
 }
 
