@@ -25,7 +25,7 @@ const VALID_TASK_COLS = new Set(['Backlog', 'In Progress', 'Review', 'Done']);
 const VALID_PRIORITIES = new Set(['High', 'Medium', 'Low']);
 const VALID_STAGE_STATUS = new Set(['Pending', 'Invoiced', 'Paid']);
 const VALID_INV_STATUS = new Set(['Draft', 'Sent', 'Paid', 'Overdue']);
-const VALID_QUOTE_STATUS = new Set(['Draft', 'Sent', 'Accepted', 'Declined', 'Expired']);
+const VALID_QUOTE_STATUS = new Set(['Draft', 'Pending', 'Sent', 'Accepted', 'Rejected', 'Declined', 'Expired']);
 const VALID_QUOTE_BILLING = new Set(['once_off', 'monthly_retainer', 'hybrid']);
 
 function cleanUrl(url) {
@@ -237,29 +237,40 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
       'Non-VAT Registered Vendor (Turnover under R1,000,000 threshold — No VAT charged)',
   };
 
-  const contacts = (tables.contacts || []).map((c) => ({
-    id: c.id,
-    name: c.name || c.company || 'Lead',
-    company: c.company || c.name || 'Company',
-    industry: c.industry || 'General',
-    phone: c.phone || '',
-    email: c.email || '',
-    website: c.website || '',
-    platform: c.platform || 'Manual',
-    handle: c.handle || '',
-    likes: Number(c.likes) || 0,
-    followers: Number(c.followers) || 0,
-    extractedInfo: c.extracted_info || '',
-    opportunityFlags: Array.isArray(c.opportunity_flags) ? c.opportunity_flags : [],
-    heatScore: c.heat_score || 'Warm',
-    saveDate: c.save_date || todayFallback(),
-    stage: c.stage || '1st Outreach',
-    dealValueZar: Number(c.deal_value_zar) || 0,
-    outboundCount: Number(c.outbound_count) || 0,
-    lastOutboundAt: c.last_outbound_at || null,
-    lastInboundAt: c.last_inbound_at || null,
-    notes: c.notes || '',
-  }));
+  const snapContactsByUuid = new Map();
+  for (const sc of fallbackSnapshot?.contacts || []) {
+    snapContactsByUuid.set(toStableUuid(sc.id, 'contact'), sc);
+  }
+
+  const contacts = (tables.contacts || []).map((c) => {
+    const sc = snapContactsByUuid.get(c.id) || {};
+    return {
+      id: c.id,
+      name: c.name || c.company || 'Lead',
+      company: c.company || c.name || 'Company',
+      industry: c.industry || 'General',
+      phone: c.phone || '',
+      secondaryPhone: c.secondary_phone || sc.secondaryPhone || '',
+      email: c.email || '',
+      website: c.website || '',
+      platform: c.platform || 'Manual',
+      handle: c.handle || '',
+      tiktokHandle: c.tiktok_handle || sc.tiktokHandle || (c.platform === 'TikTok' ? c.handle || '' : ''),
+      facebookHandle: c.facebook_handle || sc.facebookHandle || (c.platform === 'Facebook' ? c.handle || '' : ''),
+      likes: Number(c.likes) || 0,
+      followers: Number(c.followers) || 0,
+      extractedInfo: c.extracted_info || '',
+      opportunityFlags: Array.isArray(c.opportunity_flags) ? c.opportunity_flags : [],
+      heatScore: c.heat_score || 'Warm',
+      saveDate: c.save_date || todayFallback(),
+      stage: c.stage || '1st Outreach',
+      dealValueZar: Number(c.deal_value_zar) || 0,
+      outboundCount: Number(c.outbound_count) || 0,
+      lastOutboundAt: c.last_outbound_at || null,
+      lastInboundAt: c.last_inbound_at || null,
+      notes: c.notes || '',
+    };
+  });
 
   const messages = (tables.outreach_messages || []).map((m) => ({
     id: m.id,
@@ -584,10 +595,13 @@ export function buildNormalizedSupabasePayloads(state) {
       company: String(c.company || c.name || 'Company'),
       industry: String(c.industry || 'General'),
       phone: String(c.phone || ''),
+      secondary_phone: String(c.secondaryPhone || ''),
       email: String(c.email || ''),
       website: String(c.website || ''),
       platform: VALID_PLATFORMS.has(c.platform) ? c.platform : 'Manual',
-      handle: String(c.handle || ''),
+      handle: String(c.handle || c.tiktokHandle || c.facebookHandle || ''),
+      tiktok_handle: String(c.tiktokHandle || ''),
+      facebook_handle: String(c.facebookHandle || ''),
       likes: Math.max(0, Math.round(Number(c.likes) || 0)),
       followers: Math.max(0, Math.round(Number(c.followers) || 0)),
       extracted_info: String(c.extractedInfo || ''),
@@ -855,6 +869,26 @@ export function buildNormalizedSupabasePayloads(state) {
   };
 }
 
+async function deleteRemovedRows(base, anonKey, table, keepIds) {
+  try {
+    const filter = keepIds.length > 0
+      ? `id=not.in.(${keepIds.join(',')})`
+      : 'id=not.is.null';
+    const res = await fetch(`${base}/rest/v1/${table}?${filter}`, {
+      method: 'DELETE',
+      headers: buildAuthHeaders(anonKey, { Prefer: 'return=minimal' }),
+    });
+    if (!res.ok) {
+      const err = await parseSupabaseError(res);
+      const missingTable = res.status === 404 || /PGRST205|does not exist|Could not find the table/i.test(err);
+      return { ok: false, error: err, missingTable };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `Network error: ${err.message}` };
+  }
+}
+
 export async function saveWorkspaceToSupabase(url, anonKey, state) {
   const base = cleanUrl(url);
   if (!base || !anonKey) {
@@ -893,7 +927,7 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
       return { ok: false, snapshotOk: false, error: err };
     }
 
-    // 2. Mirror every record into the normalized PostgreSQL tables in FK order
+    // 2. Mirror every record into the normalized PostgreSQL tables in parent -> child FK order
     const payloads = buildNormalizedSupabasePayloads(state);
     const coreOrder = [
       'company_settings',
@@ -921,7 +955,15 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
         syncedCounts[table] = 0;
         continue;
       }
-      const r = await upsertTable(base, anonKey, table, rows);
+      let r = await upsertTable(base, anonKey, table, rows);
+      // Graceful fallback if contacts extra columns haven't been added via SQL yet
+      if (!r.ok && table === 'contacts' && /secondary_phone|tiktok_handle|facebook_handle|PGRST204|column/i.test(r.error || '')) {
+        const legacyRows = rows.map(({ secondary_phone, tiktok_handle, facebook_handle, ...rest }) => rest);
+        r = await upsertTable(base, anonKey, table, legacyRows);
+        if (r.ok) {
+          warnings.push('Contacts synced — run the short SQL update in Supabase to also display secondary phone & TikTok/Facebook columns in Table Editor.');
+        }
+      }
       if (r.ok) {
         syncedCounts[table] = r.count;
       } else {
@@ -929,21 +971,55 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
       }
     }
 
-    // 3. Mirror quotes + quote_items (if user has run the quotes SQL migration)
+    // 3. Mirror quotes + quote_items (with backward-compatible status retry)
+    let quotesTableAvailable = true;
     for (const table of ['quotes', 'quote_items']) {
       const rows = payloads[table];
       if (!rows.length) {
         syncedCounts[table] = 0;
         continue;
       }
-      const r = await upsertTable(base, anonKey, table, rows);
+      let r = await upsertTable(base, anonKey, table, rows);
+      if (!r.ok && table === 'quotes' && /quotes_status_check|violates check constraint/i.test(r.error || '')) {
+        const compatRows = rows.map((row) => ({
+          ...row,
+          status: row.status === 'Pending' ? 'Draft' : row.status === 'Rejected' ? 'Declined' : row.status,
+        }));
+        r = await upsertTable(base, anonKey, table, compatRows);
+      }
       if (r.ok) {
         syncedCounts[table] = r.count;
       } else if (r.missingTable) {
+        quotesTableAvailable = false;
         warnings.push('Quotes saved in snapshot — run the Quotes SQL snippet in Supabase SQL Editor to also view them in the quotes table.');
         break;
       } else {
         tableErrors.push(`${table}: ${r.error}`);
+      }
+    }
+
+    // 4. TRUE DELETE RECONCILIATION — remove deleted rows in strict reverse FK order (child -> parent)
+    // so deleted items NEVER resurrect on refresh or mobile!
+    const deleteOrder = [
+      ...(quotesTableAvailable ? ['quote_items', 'quotes'] : []),
+      'invoice_items',
+      'invoices',
+      'project_attachments',
+      'project_time_entries',
+      'project_tasks',
+      'project_payment_stages',
+      'projects',
+      'clients',
+      'meetings',
+      'outreach_messages',
+      'contacts',
+    ];
+
+    for (const table of deleteOrder) {
+      const keepIds = (payloads[table] || []).map((row) => row.id).filter(Boolean);
+      const delRes = await deleteRemovedRows(base, anonKey, table, keepIds);
+      if (!delRes.ok && !delRes.missingTable) {
+        tableErrors.push(`delete ${table}: ${delRes.error}`);
       }
     }
 
@@ -955,7 +1031,7 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
     if (syncedCounts.invoices) summaryParts.push(`${syncedCounts.invoices} invoices`);
     const summary = summaryParts.length
       ? `Synced to Supabase tables: ${summaryParts.join(', ')}`
-      : 'Synced workspace snapshot to Supabase';
+      : 'Synced clean workspace to Supabase';
 
     if (tableErrors.length) {
       return {

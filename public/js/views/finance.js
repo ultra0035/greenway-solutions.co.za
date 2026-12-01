@@ -23,18 +23,36 @@ function nextQuoteNumber() {
   return `${prefix}${String((store.state.quotes || []).length + 1).padStart(3, '0')}`;
 }
 
+const QUOTE_STATUSES = ['Pending', 'Sent', 'Accepted', 'Rejected', 'Draft', 'Expired'];
+const INVOICE_STATUSES = ['Draft', 'Sent', 'Paid', 'Overdue'];
+
 function quoteStatusBadge(status) {
   switch (status) {
     case 'Accepted':
       return 'badge-brand';
+    case 'Pending':
+      return 'badge-amber';
     case 'Sent':
       return 'badge-sky';
+    case 'Rejected':
     case 'Declined':
     case 'Expired':
       return 'badge-red';
     default:
       return '';
   }
+}
+
+function printCleanPdf(docTitle) {
+  const prevTitle = document.title;
+  document.title = docTitle || 'Greenway-Solutions';
+  const restore = () => {
+    document.title = prevTitle;
+    window.removeEventListener('afterprint', restore);
+  };
+  window.addEventListener('afterprint', restore);
+  window.print();
+  setTimeout(restore, 1500);
 }
 
 export function renderFinance() {
@@ -109,7 +127,7 @@ function renderInvoicesList() {
       <div class="card-header">
         <div>
           <h3 class="card-title">All Invoices & Payment Ledger</h3>
-          <p class="card-subtitle">Mark invoices as Paid to update Income Analytics & your R1,000,000 VAT tracker immediately.</p>
+          <p class="card-subtitle">Update status, preview/save clean PDFs, or delete invoices (deletes sync directly to Supabase).</p>
         </div>
         <div class="flex gap-2 flex-wrap">
           <button class="btn btn-sm" id="fin-create-quote">${icon('plus')} New Client Quote</button>
@@ -139,15 +157,20 @@ function renderInvoicesList() {
                   <tr>
                     <td class="mono font-bold">${esc(inv.invoiceNumber)}</td>
                     <td><div class="font-semibold">${esc(client?.company || 'Client')}</div><div class="text-xs text-muted">${esc(client?.name || '')}</div></td>
-                    <td class="text-xs text-secondary" style="max-width:260px">${esc(inv.items?.[0]?.description || 'Services')}</td>
+                    <td class="text-xs text-secondary" style="max-width:240px">${esc(inv.items?.[0]?.description || 'Services')}</td>
                     <td class="mono text-xs">${formatDate(inv.issueDate)}</td>
                     <td class="mono text-xs">${formatDate(inv.dueDate)}</td>
                     <td class="mono font-bold">${formatZar(total)}</td>
-                    <td><span class="badge ${inv.status === 'Paid' ? 'badge-brand' : inv.status === 'Overdue' ? 'badge-red' : inv.status === 'Sent' ? 'badge-amber' : ''}">${esc(inv.status)}</span></td>
+                    <td>
+                      <select class="select" data-row-inv-status="${esc(inv.id)}" style="width:105px;padding:4px 7px;font-size:11.5px">
+                        ${INVOICE_STATUSES.map((st) => `<option value="${st}" ${inv.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                      </select>
+                    </td>
                     <td>
                       <div class="flex gap-2">
                         ${inv.status !== 'Paid' ? `<button class="btn btn-xs btn-primary" data-mark-paid="${esc(inv.id)}">Mark Paid</button>` : ''}
-                        <button class="btn btn-xs" data-edit-inv="${esc(inv.id)}">Preview / PDF</button>
+                        <button class="btn btn-xs" data-edit-inv="${esc(inv.id)}">PDF / Edit</button>
+                        <button class="btn btn-xs btn-danger" data-del-inv-row="${esc(inv.id)}">Delete</button>
                       </div>
                     </td>
                   </tr>
@@ -374,11 +397,16 @@ function renderQuotesList() {
                       ${totals.monthlyZar ? `<div style="color:var(--sage)">${formatZar(totals.monthlyZar)}<span class="text-xs text-muted">/mo</span></div>` : ''}
                       ${!totals.onceOffZar && !totals.monthlyZar ? 'R 0' : ''}
                     </td>
-                    <td><span class="badge ${quoteStatusBadge(qt.status)}">${esc(qt.status)}</span></td>
+                    <td>
+                      <select class="select" data-row-quote-status="${esc(qt.id)}" style="width:110px;padding:4px 7px;font-size:11.5px">
+                        ${QUOTE_STATUSES.map((st) => `<option value="${st}" ${qt.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+                      </select>
+                    </td>
                     <td>
                       <div class="flex gap-2">
-                        <button class="btn btn-xs" data-edit-quote="${esc(qt.id)}">Preview / PDF</button>
+                        <button class="btn btn-xs" data-edit-quote="${esc(qt.id)}">PDF / Edit</button>
                         <button class="btn btn-xs btn-primary" data-convert-quote="${esc(qt.id)}">Convert → Invoice</button>
+                        <button class="btn btn-xs btn-danger" data-del-quote-row="${esc(qt.id)}">Delete</button>
                       </div>
                     </td>
                   </tr>
@@ -439,7 +467,7 @@ function renderQuoteMaker() {
           <div class="field"><label>Quote Number</label><input class="input mono" id="qt-num" value="${esc(qt.quoteNumber)}" /></div>
           <div class="field"><label>Quote Status</label>
             <select class="select" id="qt-status">
-              ${['Draft', 'Sent', 'Accepted', 'Declined', 'Expired'].map((st) => `<option ${qt.status === st ? 'selected' : ''}>${st}</option>`).join('')}
+              ${QUOTE_STATUSES.map((st) => `<option value="${st}" ${qt.status === st ? 'selected' : ''}>${st}</option>`).join('')}
             </select>
           </div>
 
@@ -741,7 +769,7 @@ function createBlankQuote(preset = {}) {
     billingModel: 'once_off',
     issueDate: todayIso(),
     validUntil: addDaysIso(14),
-    status: 'Draft',
+    status: 'Pending',
     items: preset.items || [
       { id: `qit_${Date.now()}_1`, description: 'Admin & Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
       { id: `qit_${Date.now()}_2`, description: 'Project Build / Implementation', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
@@ -828,6 +856,18 @@ export function bindFinance(root) {
   root.querySelector('#fin-create-quote')?.addEventListener('click', () => createBlankQuote());
 
   // Invoices Ledger Actions
+  root.querySelectorAll('[data-row-inv-status]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const id = sel.getAttribute('data-row-inv-status');
+      const status = sel.value;
+      store.update((s) => ({
+        ...s,
+        invoices: s.invoices.map((i) => (i.id === id ? { ...i, status, paidDate: status === 'Paid' ? todayIso() : i.paidDate } : i)),
+      }));
+      showToast(`Invoice status updated to ${status}`);
+    });
+  });
+
   root.querySelectorAll('[data-mark-paid]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-mark-paid');
@@ -843,12 +883,41 @@ export function bindFinance(root) {
     btn.addEventListener('click', () => store.setUi({ financeTab: 'maker', selectedInvoiceId: btn.getAttribute('data-edit-inv') }));
   });
 
+  root.querySelectorAll('[data-del-inv-row]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-del-inv-row');
+      store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== id) }));
+      if (store.ui.selectedInvoiceId === id) store.setUi({ selectedInvoiceId: null });
+      showToast('Invoice deleted (syncing to Supabase)');
+    });
+  });
+
   // Quotes Ledger Actions
+  root.querySelectorAll('[data-row-quote-status]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const id = sel.getAttribute('data-row-quote-status');
+      const status = sel.value;
+      store.update((s) => ({
+        ...s,
+        quotes: (s.quotes || []).map((q) => (q.id === id ? { ...q, status } : q)),
+      }));
+      showToast(`Quote marked ${status}`);
+    });
+  });
+
   root.querySelectorAll('[data-edit-quote]').forEach((btn) => {
     btn.addEventListener('click', () => store.setUi({ financeTab: 'quote-maker', selectedQuoteId: btn.getAttribute('data-edit-quote') }));
   });
   root.querySelectorAll('[data-convert-quote]').forEach((btn) => {
     btn.addEventListener('click', () => convertQuoteToInvoice(btn.getAttribute('data-convert-quote')));
+  });
+  root.querySelectorAll('[data-del-quote-row]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-del-quote-row');
+      store.update((s) => ({ ...s, quotes: (s.quotes || []).filter((q) => q.id !== id) }));
+      if (store.ui.selectedQuoteId === id) store.setUi({ selectedQuoteId: null });
+      showToast('Quote deleted (syncing to Supabase)');
+    });
   });
 
   // Retainers Actions
@@ -884,6 +953,7 @@ export function bindFinance(root) {
   // Invoice Maker Bindings
   const invId = store.ui.selectedInvoiceId || store.state.invoices[store.state.invoices.length - 1]?.id;
   if (invId && root.querySelector('#inv-num')) {
+    const activeInv = store.state.invoices.find((i) => i.id === invId);
     const patchInv = (fn) => {
       store.update((s) => ({ ...s, invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)) }));
     };
@@ -925,15 +995,16 @@ export function bindFinance(root) {
     root.querySelector('#inv-delete')?.addEventListener('click', () => {
       store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== invId) }));
       store.setUi({ financeTab: 'invoices', selectedInvoiceId: null });
-      showToast('Invoice deleted');
+      showToast('Invoice deleted (syncing to Supabase)');
     });
-    root.querySelector('#inv-print-pdf')?.addEventListener('click', () => window.print());
+    root.querySelector('#inv-print-pdf')?.addEventListener('click', () => printCleanPdf(activeInv?.invoiceNumber || 'Invoice'));
   }
 
   // Quote Maker Bindings
   const quotes = store.state.quotes || [];
   const qtId = store.ui.selectedQuoteId || quotes[quotes.length - 1]?.id;
   if (qtId && root.querySelector('#qt-num')) {
+    const activeQt = quotes.find((q) => q.id === qtId);
     const patchQt = (fn) => {
       store.update((s) => ({
         ...s,
@@ -1049,8 +1120,8 @@ export function bindFinance(root) {
     root.querySelector('#qt-delete')?.addEventListener('click', () => {
       store.update((s) => ({ ...s, quotes: (s.quotes || []).filter((q) => q.id !== qtId) }));
       store.setUi({ financeTab: 'quotes', selectedQuoteId: null });
-      showToast('Quote deleted');
+      showToast('Quote deleted (syncing to Supabase)');
     });
-    root.querySelector('#qt-print-pdf')?.addEventListener('click', () => window.print());
+    root.querySelector('#qt-print-pdf')?.addEventListener('click', () => printCleanPdf(activeQt?.quoteNumber || 'Quotation'));
   }
 }

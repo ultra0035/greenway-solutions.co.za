@@ -1547,16 +1547,32 @@ table.data-table tbody tr:hover {
   }
 }
 
-/* ---------- Print PDF Rules (ZAR Non-VAT Invoice) ---------- */
+/* ---------- Print PDF Rules (ZAR Non-VAT Invoice & Client Quotation — No Browser URL/Date Headers) ---------- */
 @media print {
-  body { background: #ffffff !important; color: #0f1f18 !important; }
+  @page {
+    size: A4 portrait;
+    margin: 0;
+  }
+  html, body {
+    background: #ffffff !important;
+    color: #0f1f18 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   .bos-sidebar, .bos-topbar, .mobile-bottom-nav, .sidebar-backdrop, .no-print, #modal-root, #toast-root { display: none !important; }
   .bos-shell { display: block !important; }
-  .bos-content { padding: 0 !important; max-width: none !important; }
+  .bos-main { display: block !important; }
+  .bos-content { padding: 0 !important; max-width: none !important; margin: 0 !important; }
+  .grid-main-side { display: block !important; }
   .invoice-sheet {
     border: none !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    padding: 0 !important;
+    padding: 14mm 16mm !important;
+    margin: 0 !important;
     width: 100% !important;
+    max-width: none !important;
   }
 }

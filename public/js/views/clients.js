@@ -179,9 +179,12 @@ function renderProjectCards(projects, tab) {
                 <button class="btn btn-primary btn-sm" data-open-project="${esc(p.id)}">Open PM Workspace →</button>
                 <button class="btn btn-sm" data-open-portal="${esc(p.id)}">${icon('external', 13)} Client Portal</button>
               </div>
-              <button class="btn btn-xs btn-ghost" data-toggle-archive="${esc(p.id)}">
-                ${icon('archive', 13)} ${p.status === 'Current' ? 'Archive to Old' : 'Restore'}
-              </button>
+              <div class="flex gap-2">
+                <button class="btn btn-xs btn-ghost" data-toggle-archive="${esc(p.id)}">
+                  ${icon('archive', 13)} ${p.status === 'Current' ? 'Archive' : 'Restore'}
+                </button>
+                <button class="btn btn-xs btn-danger" data-del-project="${esc(p.id)}">Delete</button>
+              </div>
             </div>
           </div>
         `;
@@ -210,6 +213,7 @@ function renderClientDirectory() {
             <th>Projects & Retainers</th>
             <th>Total Paid (ZAR)</th>
             <th>Client Since</th>
+            <th>Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -233,6 +237,9 @@ function renderClientDirectory() {
                 </td>
                 <td class="mono font-semibold">${formatZar(paidSum)}</td>
                 <td class="mono text-xs text-muted">${esc(cl.since)}</td>
+                <td>
+                  <button class="btn btn-xs btn-danger" data-del-client="${esc(cl.id)}">Delete</button>
+                </td>
               </tr>
             `;
           }).join('')}
@@ -268,6 +275,7 @@ function renderProjectWorkspace(projectId) {
         <p class="text-muted text-sm" style="margin:3px 0 0">${client ? `${esc(client.company)} (${esc(client.name)})` : ''} · Progress <strong class="mono">${pct}%</strong></p>
       </div>
       <div class="flex gap-2 flex-wrap">
+        <button class="btn btn-danger btn-sm" id="pm-del-project">Delete Project</button>
         <button class="btn" data-open-portal="${esc(project.id)}">${icon('external')} Preview Client Portal</button>
         <button class="btn btn-primary" id="pm-add-task">${icon('plus')} Add Task</button>
       </div>
@@ -401,10 +409,13 @@ function renderProjectWorkspace(projectId) {
           </div>
         </div>
         <div class="flex-col gap-2 mt-3">
-          ${(project.timeEntries || []).slice(0, 5).map((e) => `
-            <div class="flex items-center justify-between text-xs" style="padding:7px 9px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--border)">
-              <div class="truncate" style="max-width:190px"><div class="font-semibold truncate">${esc(e.taskTitle)}</div><div class="text-muted">${esc(e.date)}</div></div>
-              <span class="mono font-semibold">${(e.durationSec / 3600).toFixed(2)}h</span>
+          ${(project.timeEntries || []).slice(0, 8).map((e) => `
+            <div class="flex items-center justify-between gap-2 text-xs" style="padding:7px 9px;border-radius:8px;background:var(--surface-elevated);border:1px solid var(--border)">
+              <div class="truncate" style="max-width:170px"><div class="font-semibold truncate">${esc(e.taskTitle)}</div><div class="text-muted">${esc(e.date)}</div></div>
+              <div class="flex items-center gap-2">
+                <span class="mono font-semibold">${(e.durationSec / 3600).toFixed(2)}h</span>
+                <button class="btn btn-xs btn-ghost" data-del-time="${esc(e.id)}" title="Delete time log" style="padding:1px 5px">✕</button>
+              </div>
             </div>
           `).join('')}
         </div>
@@ -787,6 +798,38 @@ export function bindClients(root) {
     });
   });
 
+  const deleteProjectById = (pid) => {
+    const p = store.state.projects.find((x) => x.id === pid);
+    if (store.ui.activeTimer?.projectId === pid) store.ui.activeTimer = null;
+    if (store.ui.selectedProjectId === pid) store.ui.selectedProjectId = null;
+    store.update((s) => ({
+      ...s,
+      projects: s.projects.filter((x) => x.id !== pid),
+    }));
+    showToast(`Deleted project "${p?.name || 'Project'}" (syncing to Supabase)`);
+  };
+
+  root.querySelectorAll('[data-del-project]').forEach((btn) => {
+    btn.addEventListener('click', () => deleteProjectById(btn.getAttribute('data-del-project')));
+  });
+
+  root.querySelectorAll('[data-del-client]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cid = btn.getAttribute('data-del-client');
+      const cl = store.state.clients.find((x) => x.id === cid);
+      const removedProjIds = new Set(store.state.projects.filter((p) => p.clientId === cid).map((p) => p.id));
+      if (store.ui.activeTimer && removedProjIds.has(store.ui.activeTimer.projectId)) store.ui.activeTimer = null;
+      if (store.ui.selectedProjectId && removedProjIds.has(store.ui.selectedProjectId)) store.ui.selectedProjectId = null;
+      store.update((s) => ({
+        ...s,
+        clients: s.clients.filter((c) => c.id !== cid),
+        projects: s.projects.filter((p) => p.clientId !== cid),
+        invoices: s.invoices.filter((i) => i.clientId !== cid),
+      }));
+      showToast(`Deleted client ${cl?.company || 'Client'} & linked projects (syncing to Supabase)`);
+    });
+  });
+
   const projectId = store.ui.selectedProjectId;
   if (!projectId) return;
   const project = store.state.projects.find((p) => p.id === projectId);
@@ -794,6 +837,7 @@ export function bindClients(root) {
   const com = calculateProjectCommercials(project);
 
   root.querySelector('#pm-back-list')?.addEventListener('click', () => store.setUi({ selectedProjectId: null }));
+  root.querySelector('#pm-del-project')?.addEventListener('click', () => deleteProjectById(projectId));
 
   // Commercial Invoicing & Payment Stages Handlers
   root.querySelector('#pm-inv-upfront')?.addEventListener('click', () => {
@@ -1031,6 +1075,19 @@ export function bindClients(root) {
           showToast('Time logged');
         });
       },
+    });
+  });
+
+  root.querySelectorAll('[data-del-time]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const teId = btn.getAttribute('data-del-time');
+      store.update((s) => ({
+        ...s,
+        projects: s.projects.map((p) =>
+          p.id === projectId ? { ...p, timeEntries: (p.timeEntries || []).filter((e) => e.id !== teId) } : p
+        ),
+      }));
+      showToast('Time entry deleted');
     });
   });
 

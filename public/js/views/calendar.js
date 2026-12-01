@@ -287,7 +287,10 @@ export function renderCalendar() {
                   <div style="padding:11px 12px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border);cursor:pointer" data-open-meeting="${esc(m.id)}">
                     <div class="flex items-center justify-between gap-2">
                       <span class="mono text-xs font-bold" style="color:var(--sage)">${esc(m.time)} · ${m.durationMin}m</span>
-                      <span class="badge ${m.channel === 'Google Meet' ? 'badge-sky' : 'badge-brand'}" style="font-size:10px">${esc(m.channel)}</span>
+                      <div class="flex items-center gap-2">
+                        <span class="badge ${m.channel === 'Google Meet' ? 'badge-sky' : 'badge-brand'}" style="font-size:10px">${esc(m.channel)}</span>
+                        <button class="btn btn-xs btn-ghost" data-del-meeting="${esc(m.id)}" title="Delete meeting" style="color:var(--red);padding:2px 6px">✕</button>
+                      </div>
                     </div>
                     <div class="font-semibold text-sm mt-2">${esc(m.title)}</div>
                     ${c ? `<div class="text-xs text-muted mt-2">${esc(c.company)} (${esc(c.name)})</div>` : ''}
@@ -361,7 +364,10 @@ export function renderCalendar() {
                   <div class="font-semibold">${esc(m.title)}</div>
                   <div class="text-xs text-muted">${formatDate(m.date)} · <span class="mono">${esc(m.time)}</span> · ${esc(m.channel)}${c ? ` · ${esc(c.company)} (${esc(c.name)})` : ''}</div>
                 </div>
-                <span class="badge ${m.status === 'Completed' ? 'badge-brand' : 'badge-sky'}">${esc(m.status)}</span>
+                <div class="flex items-center gap-2">
+                  <span class="badge ${m.status === 'Completed' ? 'badge-brand' : 'badge-sky'}">${esc(m.status)}</span>
+                  <button class="btn btn-xs btn-danger" data-del-meeting="${esc(m.id)}">Delete</button>
+                </div>
               </div>
             `;
           }).join('') || `<div class="text-muted text-sm">No meetings booked yet.</div>`}
@@ -397,7 +403,7 @@ export function bindCalendar(root) {
 
   root.querySelectorAll('[data-select-date]').forEach((cell) => {
     cell.addEventListener('click', (e) => {
-      if (e.target.closest('[data-open-meeting]') || e.target.closest('[data-quick-book]')) return;
+      if (e.target.closest('[data-open-meeting]') || e.target.closest('[data-quick-book]') || e.target.closest('[data-del-meeting]')) return;
       store.setUi({ calendarSelectedDate: cell.getAttribute('data-select-date') });
     });
   });
@@ -406,6 +412,15 @@ export function bindCalendar(root) {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openNewMeetingModal('', btn.getAttribute('data-quick-book'));
+    });
+  });
+
+  root.querySelectorAll('[data-del-meeting]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-del-meeting');
+      store.update((s) => ({ ...s, meetings: s.meetings.filter((m) => m.id !== id) }));
+      showToast('Meeting deleted (syncing to Supabase)');
     });
   });
 

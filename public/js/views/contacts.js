@@ -1,4 +1,4 @@
-// Contacts CRM Directory — Clean Production Table (No Listener API column, shows 4-day follow-up status)
+// Contacts CRM Directory — Full Add / Edit Contact (Secondary Phone, Email, TikTok & Facebook Handles) + Delete Synced to Supabase
 
 import { esc, formatCompact, formatZar, daysSince, stageBadgeClass, PIPELINE_STAGES, todayIso } from '../data.js';
 import { scoreLead } from '../engine.js';
@@ -9,6 +9,17 @@ let searchQ = '';
 let platformFilter = 'All';
 let stageFilter = 'All';
 
+function deleteContactById(id) {
+  const c = store.state.contacts.find((x) => x.id === id);
+  store.update((s) => ({
+    ...s,
+    contacts: s.contacts.filter((x) => x.id !== id),
+    messages: s.messages.filter((m) => m.contactId !== id),
+    meetings: s.meetings.filter((mt) => mt.contactId !== id),
+  }));
+  showToast(`Deleted ${c?.company || 'contact'} (syncing to Supabase)`);
+}
+
 export function renderContacts() {
   const all = store.state.contacts || [];
   const unsentIds = new Set(store.state.messages.filter((m) => m.status === 'unsent').map((m) => m.contactId));
@@ -17,14 +28,14 @@ export function renderContacts() {
     if (stageFilter !== 'All' && c.stage !== stageFilter) return false;
     if (searchQ.trim()) {
       const q = searchQ.toLowerCase();
-      const hay = `${c.name} ${c.company} ${c.industry} ${c.phone} ${c.email} ${c.handle || ''} ${c.extractedInfo || ''}`.toLowerCase();
+      const hay = `${c.name} ${c.company} ${c.industry} ${c.phone} ${c.secondaryPhone || ''} ${c.email} ${c.handle || ''} ${c.tiktokHandle || ''} ${c.facebookHandle || ''} ${c.extractedInfo || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
 
-  const ttCount = all.filter((c) => c.platform === 'TikTok').length;
-  const fbCount = all.filter((c) => c.platform === 'Facebook').length;
+  const ttCount = all.filter((c) => c.platform === 'TikTok' || (c.tiktokHandle && c.tiktokHandle.trim())).length;
+  const fbCount = all.filter((c) => c.platform === 'Facebook' || (c.facebookHandle && c.facebookHandle.trim())).length;
   const noWebCount = all.filter((c) => !c.website || !c.website.trim()).length;
   const hotCount = all.filter((c) => c.heatScore === 'Hot').length;
 
@@ -32,7 +43,7 @@ export function renderContacts() {
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Contacts CRM</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved lead(s) · Tracking Save Date, social metrics, and 4-day follow-up status.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved lead(s) · Click <strong>Edit</strong> on any contact to add a second number, email, TikTok or Facebook account.</p>
       </div>
       <div class="flex gap-2 flex-wrap">
         <button class="btn" id="contacts-export-csv" ${all.length ? '' : 'disabled'}>${icon('download')} Export CSV</button>
@@ -66,7 +77,7 @@ export function renderContacts() {
 
     <div class="card card-tight mb-4">
       <div class="flex items-center gap-3 flex-wrap">
-        <input class="input" id="contacts-search" placeholder="Search name, company, industry, phone, email..." value="${esc(searchQ)}" style="max-width:340px" />
+        <input class="input" id="contacts-search" placeholder="Search name, company, phone, email, TikTok handle..." value="${esc(searchQ)}" style="max-width:340px" />
         <select class="select" id="contacts-platform" style="width:155px">
           <option value="All" ${platformFilter === 'All' ? 'selected' : ''}>All Platforms</option>
           <option value="TikTok" ${platformFilter === 'TikTok' ? 'selected' : ''}>TikTok</option>
@@ -87,8 +98,8 @@ export function renderContacts() {
           <thead>
             <tr>
               <th>Company & Contact</th>
-              <th>Platform & Metrics</th>
-              <th>Phone & Email</th>
+              <th>Platform & Socials</th>
+              <th>Phone(s) & Email</th>
               <th>Website</th>
               <th>Save Date</th>
               <th>Pipeline Stage</th>
@@ -108,25 +119,32 @@ export function renderContacts() {
                   : d !== null
                     ? `<span class="badge">${d}d since sent</span>`
                     : `<span class="text-xs text-muted">Not contacted</span>`;
+              const tt = c.tiktokHandle || (c.platform === 'TikTok' ? c.handle : '');
+              const fb = c.facebookHandle || (c.platform === 'Facebook' ? c.handle : '');
               return `
                 <tr>
                   <td>
                     <div class="flex items-center gap-2">
-                      <span class="font-semibold">${esc(c.company)}</span>
+                      <span class="font-semibold" style="cursor:pointer" data-edit-contact="${esc(c.id)}">${esc(c.company)}</span>
                       <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(c.heatScore || 'Warm')}</span>
                     </div>
                     <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
                   </td>
                   <td>
-                    <span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span>
+                      ${tt ? `<span class="mono text-xs" style="color:var(--sky)">TT: ${esc(tt)}</span>` : ''}
+                      ${fb ? `<span class="mono text-xs text-muted">FB: ${esc(fb)}</span>` : ''}
+                    </div>
                     <div class="mono text-xs text-muted mt-2">${formatCompact(c.followers)} fol · ${formatCompact(c.likes)} likes</div>
                   </td>
                   <td>
                     <div class="mono text-xs">${esc(c.phone || '—')}</div>
+                    ${c.secondaryPhone ? `<div class="mono text-xs text-secondary">Alt: ${esc(c.secondaryPhone)}</div>` : ''}
                     <div class="text-xs text-muted">${esc(c.email || '—')}</div>
                   </td>
                   <td class="text-xs">
-                    ${c.website ? `<a href="${esc(c.website)}" target="_blank" style="color:var(--sage)">${esc(c.website.replace(/^https?:\/\//, ''))}</a>` : `<span class="badge badge-amber">No Website</span>`}
+                    ${c.website ? `<a href="${esc(c.website.startsWith('http') ? c.website : `https://${c.website}`)}" target="_blank" style="color:var(--sage)">${esc(c.website.replace(/^https?:\/\//, ''))}</a>` : `<span class="badge badge-amber">No Website</span>`}
                   </td>
                   <td class="mono text-xs">${esc(c.saveDate)}</td>
                   <td><span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span></td>
@@ -134,8 +152,9 @@ export function renderContacts() {
                   <td>${statusHtml}</td>
                   <td>
                     <div class="flex gap-2">
-                      <button class="btn btn-xs btn-primary" data-contact-inbox="${esc(c.id)}">Outreach Desk</button>
-                      <button class="btn btn-xs btn-ghost" data-del-contact="${esc(c.id)}" title="Delete">✕</button>
+                      <button class="btn btn-xs" data-edit-contact="${esc(c.id)}">Edit</button>
+                      <button class="btn btn-xs btn-primary" data-contact-inbox="${esc(c.id)}">Outreach</button>
+                      <button class="btn btn-xs btn-danger" data-del-contact="${esc(c.id)}" title="Delete Contact">Delete</button>
                     </div>
                   </td>
                 </tr>
@@ -159,54 +178,132 @@ export function renderContacts() {
   `;
 }
 
-function openAddContactModal() {
+export function openContactModal(existing = null) {
+  const isEdit = Boolean(existing);
+  const c = existing || {
+    name: '',
+    company: '',
+    industry: '',
+    platform: 'TikTok',
+    phone: '',
+    secondaryPhone: '',
+    email: '',
+    website: '',
+    tiktokHandle: '',
+    facebookHandle: '',
+    handle: '',
+    followers: 0,
+    likes: 0,
+    stage: '1st Outreach',
+    dealValueZar: 0,
+    extractedInfo: '',
+  };
+
   openModal({
-    title: 'Add New Contact',
+    title: isEdit ? `Edit Contact — ${esc(c.company || c.name)}` : 'Add New Contact',
+    wide: true,
     bodyHtml: `
-      <form id="add-contact-form" class="form-grid">
-        <div class="field"><label>Contact Name *</label><input class="input" name="name" required placeholder="e.g. Lerato Maseko" /></div>
-        <div class="field"><label>Company *</label><input class="input" name="company" required placeholder="e.g. Jozi Bloom Florists" /></div>
-        <div class="field"><label>Industry</label><input class="input" name="industry" placeholder="e.g. E-Commerce / Retail" /></div>
-        <div class="field"><label>Source Platform</label>
-          <select class="select" name="platform"><option>TikTok</option><option>Facebook</option><option>Manual</option></select>
+      <form id="contact-editor-form" class="form-grid">
+        <div class="field"><label>Contact Name *</label><input class="input" name="name" value="${esc(c.name)}" required placeholder="e.g. Lerato Maseko" /></div>
+        <div class="field"><label>Company *</label><input class="input" name="company" value="${esc(c.company)}" required placeholder="e.g. Jozi Bloom Florists" /></div>
+        <div class="field"><label>Industry</label><input class="input" name="industry" value="${esc(c.industry)}" placeholder="e.g. E-Commerce / Retail" /></div>
+        <div class="field"><label>Primary Source Platform</label>
+          <select class="select" name="platform">
+            ${['TikTok', 'Facebook', 'Manual'].map((p) => `<option ${c.platform === p ? 'selected' : ''}>${p}</option>`).join('')}
+          </select>
         </div>
-        <div class="field"><label>Phone (WhatsApp)</label><input class="input mono" name="phone" placeholder="+27 82 000 0000" /></div>
-        <div class="field"><label>Email</label><input class="input" name="email" placeholder="name@company.co.za" /></div>
-        <div class="field span-2"><label>Website Link</label><input class="input" name="website" placeholder="https://... (leave blank if no website)" /></div>
-        <div class="field"><label>Followers</label><input class="input mono" type="number" name="followers" value="0" /></div>
-        <div class="field"><label>Likes</label><input class="input mono" type="number" name="likes" value="0" /></div>
-        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key observations (Offer value will be entered once lead reaches Offer stage)"></textarea></div>
+
+        <div class="field"><label>Primary Phone / WhatsApp</label><input class="input mono" name="phone" value="${esc(c.phone)}" placeholder="+27 82 000 0000" /></div>
+        <div class="field"><label>Second Phone / Alt Number</label><input class="input mono" name="secondaryPhone" value="${esc(c.secondaryPhone || '')}" placeholder="+27 71 000 0000 (optional)" /></div>
+
+        <div class="field"><label>Email Address</label><input class="input" name="email" value="${esc(c.email)}" placeholder="name@company.co.za" /></div>
+        <div class="field"><label>Website Link</label><input class="input" name="website" value="${esc(c.website)}" placeholder="https://... (leave blank if none)" /></div>
+
+        <div class="field"><label>TikTok Account / Handle</label><input class="input mono" name="tiktokHandle" value="${esc(c.tiktokHandle || (c.platform === 'TikTok' ? c.handle : ''))}" placeholder="@business_tiktok or URL" /></div>
+        <div class="field"><label>Facebook Page / Handle</label><input class="input mono" name="facebookHandle" value="${esc(c.facebookHandle || (c.platform === 'Facebook' ? c.handle : ''))}" placeholder="BusinessPageZA or URL" /></div>
+
+        <div class="field"><label>Followers</label><input class="input mono" type="number" name="followers" value="${Number(c.followers) || 0}" /></div>
+        <div class="field"><label>Likes</label><input class="input mono" type="number" name="likes" value="${Number(c.likes) || 0}" /></div>
+
+        ${isEdit ? `
+          <div class="field"><label>Pipeline Stage</label>
+            <select class="select" name="stage">
+              ${PIPELINE_STAGES.map((st) => `<option value="${esc(st)}" ${c.stage === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Offer Value (ZAR · Offer Stage+)</label><input class="input mono" type="number" name="dealValueZar" value="${Number(c.dealValueZar) || 0}" /></div>
+        ` : ''}
+
+        <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key observations, social links, follow-up notes...">${esc(c.extractedInfo || c.notes || '')}</textarea></div>
       </form>
     `,
-    footerHtml: `<button class="btn" id="ac-cancel">Cancel</button><button class="btn btn-primary" id="ac-save">Save Contact</button>`,
+    footerHtml: `
+      ${isEdit ? `<button class="btn btn-danger btn-sm" id="ce-delete" style="margin-right:auto">Delete Contact</button>` : ''}
+      <button class="btn" id="ce-cancel">Cancel</button>
+      <button class="btn btn-primary" id="ce-save">${isEdit ? 'Save Changes' : 'Save Contact'}</button>
+    `,
     onMount(modalRoot, close) {
-      modalRoot.querySelector('#ac-cancel')?.addEventListener('click', close);
-      modalRoot.querySelector('#ac-save')?.addEventListener('click', () => {
-        const form = modalRoot.querySelector('#add-contact-form');
+      modalRoot.querySelector('#ce-cancel')?.addEventListener('click', close);
+      modalRoot.querySelector('#ce-delete')?.addEventListener('click', () => {
+        deleteContactById(c.id);
+        close();
+      });
+      modalRoot.querySelector('#ce-save')?.addEventListener('click', () => {
+        const form = modalRoot.querySelector('#contact-editor-form');
         if (!form.reportValidity()) return;
         const fd = new FormData(form);
-        const draft = {
-          id: `c_${Date.now()}`,
+        const platform = String(fd.get('platform') || 'Manual');
+        const tiktokHandle = String(fd.get('tiktokHandle') || '').trim();
+        const facebookHandle = String(fd.get('facebookHandle') || '').trim();
+        const primaryHandle = platform === 'TikTok' ? (tiktokHandle || facebookHandle) : platform === 'Facebook' ? (facebookHandle || tiktokHandle) : (tiktokHandle || facebookHandle);
+        const info = String(fd.get('extractedInfo') || '').trim();
+
+        const fields = {
           name: String(fd.get('name')).trim(),
           company: String(fd.get('company')).trim(),
           industry: String(fd.get('industry') || 'General').trim(),
-          platform: String(fd.get('platform') || 'Manual'),
+          platform,
           phone: String(fd.get('phone') || '').trim(),
+          secondaryPhone: String(fd.get('secondaryPhone') || '').trim(),
           email: String(fd.get('email') || '').trim(),
           website: String(fd.get('website') || '').trim(),
-          dealValueZar: 0,
+          tiktokHandle,
+          facebookHandle,
+          handle: primaryHandle,
           followers: Number(fd.get('followers')) || 0,
           likes: Number(fd.get('likes')) || 0,
-          extractedInfo: String(fd.get('extractedInfo') || '').trim(),
-          saveDate: todayIso(),
-          stage: '1st Outreach',
-          outboundCount: 0,
-          notes: '',
+          extractedInfo: info,
+          notes: info,
         };
-        const scored = scoreLead(draft);
-        store.update((s) => ({ ...s, contacts: [{ ...draft, ...scored }, ...s.contacts] }));
-        close();
-        showToast(`Saved ${draft.company} to Contacts (1st Outreach)`);
+
+        if (isEdit) {
+          const updatedBase = {
+            ...c,
+            ...fields,
+            stage: String(fd.get('stage') || c.stage),
+            dealValueZar: Math.max(0, Number(fd.get('dealValueZar')) || 0),
+          };
+          const scored = scoreLead(updatedBase);
+          store.update((s) => ({
+            ...s,
+            contacts: s.contacts.map((x) => (x.id === c.id ? { ...updatedBase, ...scored } : x)),
+          }));
+          close();
+          showToast(`Updated ${fields.company}`);
+        } else {
+          const draft = {
+            id: `c_${Date.now()}`,
+            ...fields,
+            dealValueZar: 0,
+            saveDate: todayIso(),
+            stage: '1st Outreach',
+            outboundCount: 0,
+          };
+          const scored = scoreLead(draft);
+          store.update((s) => ({ ...s, contacts: [{ ...draft, ...scored }, ...s.contacts] }));
+          close();
+          showToast(`Saved ${draft.company} to Contacts (1st Outreach)`);
+        }
       });
     },
   });
@@ -233,29 +330,29 @@ export function bindContacts(root) {
     stageFilter = e.target.value;
     store.emit();
   });
-  root.querySelector('#contacts-add-btn')?.addEventListener('click', openAddContactModal);
-  root.querySelector('#contacts-empty-add')?.addEventListener('click', openAddContactModal);
+  root.querySelector('#contacts-add-btn')?.addEventListener('click', () => openContactModal(null));
+  root.querySelector('#contacts-empty-add')?.addEventListener('click', () => openContactModal(null));
+
+  root.querySelectorAll('[data-edit-contact]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.getAttribute('data-edit-contact');
+      const contact = store.state.contacts.find((c) => c.id === id);
+      if (contact) openContactModal(contact);
+    });
+  });
 
   root.querySelectorAll('[data-contact-inbox]').forEach((btn) => {
     btn.addEventListener('click', () => store.navigate('inbox', { inboxContactId: btn.getAttribute('data-contact-inbox') }));
   });
 
   root.querySelectorAll('[data-del-contact]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-del-contact');
-      store.update((s) => ({
-        ...s,
-        contacts: s.contacts.filter((c) => c.id !== id),
-        messages: s.messages.filter((m) => m.contactId !== id),
-      }));
-      showToast('Contact deleted');
-    });
+    btn.addEventListener('click', () => deleteContactById(btn.getAttribute('data-del-contact')));
   });
 
   root.querySelector('#contacts-export-csv')?.addEventListener('click', () => {
-    const headers = ['Company', 'Name', 'Industry', 'Platform', 'Phone', 'Email', 'Website', 'Followers', 'Likes', 'Save Date', 'Stage', 'Offer Value ZAR'];
+    const headers = ['Company', 'Name', 'Industry', 'Platform', 'Phone', 'Second Phone', 'Email', 'TikTok', 'Facebook', 'Website', 'Followers', 'Likes', 'Save Date', 'Stage', 'Offer Value ZAR'];
     const rows = store.state.contacts.map((c) => [
-      c.company, c.name, c.industry, c.platform, c.phone, c.email, c.website, c.followers, c.likes, c.saveDate, c.stage, c.dealValueZar,
+      c.company, c.name, c.industry, c.platform, c.phone, c.secondaryPhone || '', c.email, c.tiktokHandle || '', c.facebookHandle || '', c.website, c.followers, c.likes, c.saveDate, c.stage, c.dealValueZar,
     ]);
     const csv = [headers, ...rows].map((r) => r.map((v) => `"${String(v ?? '').replaceAll('"', '""')}"`).join(',')).join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });

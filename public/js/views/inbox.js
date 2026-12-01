@@ -235,6 +235,7 @@ export function renderInbox() {
                   <button class="btn btn-xs" id="unsent-copy-btn">${icon('copy', 12)} Copy</button>
                   ${waNumber ? `<a class="btn btn-xs" id="unsent-wa-link" href="https://wa.me/${encodeURIComponent(waNumber)}?text=${encodeURIComponent(unsentDraft.body)}" target="_blank" rel="noopener">Open WhatsApp ↗</a>` : ''}
                   ${activeContact.email ? `<a class="btn btn-xs" href="mailto:${encodeURIComponent(activeContact.email)}?subject=${encodeURIComponent(unsentDraft.subject || 'Follow up — ' + activeContact.company)}&body=${encodeURIComponent(unsentDraft.body)}">Open Email ↗</a>` : ''}
+                  <button class="btn btn-xs btn-danger" id="unsent-del-btn" data-msg-id="${esc(unsentDraft.id)}">Delete Draft</button>
                   <button class="btn btn-xs btn-primary" id="unsent-mark-sent" data-msg-id="${esc(unsentDraft.id)}" style="margin-left:auto">${icon('check', 12)} Mark as Sent</button>
                 </div>
               </div>
@@ -248,6 +249,7 @@ export function renderInbox() {
                       ${m.direction === 'outbound' ? 'You · Sent' : 'Customer Reply'}
                     </span>
                     <span class="mono" style="margin-left:auto">${formatDate(m.sentAt || m.timestamp)} ${formatTimeShort(m.sentAt || m.timestamp)}</span>
+                    <button class="btn btn-xs btn-ghost" data-del-msg="${esc(m.id)}" title="Delete message" style="padding:1px 5px;min-height:auto">✕</button>
                   </div>
                   ${m.subject ? `<div class="font-bold text-xs" style="margin-bottom:5px">Subject: ${esc(m.subject)}</div>` : ''}
                   <div style="white-space:pre-wrap">${esc(m.body)}</div>
@@ -326,7 +328,10 @@ export function renderInbox() {
                   <div class="flex justify-between"><span class="text-muted">Audience</span><span class="mono">${formatCompact(activeContact.followers)} fol · ${formatCompact(activeContact.likes)} likes</span></div>
                   <div class="flex justify-between"><span class="text-muted">Website</span><span>${activeContact.website ? esc(activeContact.website.replace(/^https?:\/\//, '')) : '<span style="color:var(--amber)">None</span>'}</span></div>
                   <div class="flex justify-between"><span class="text-muted">Save Date</span><span class="mono">${esc(activeContact.saveDate)}</span></div>
-                  <button class="btn btn-sm mt-2" id="inbox-book-meeting">${icon('calendar')} Book Meeting</button>
+                  <div class="flex gap-2 mt-2">
+                    <button class="btn btn-sm" id="inbox-book-meeting" style="flex:1">${icon('calendar')} Book Meeting</button>
+                    <button class="btn btn-sm btn-danger" id="inbox-del-contact">Delete Lead</button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -389,6 +394,32 @@ export function bindInbox(root) {
   root.querySelector('#unsent-copy-btn')?.addEventListener('click', () => {
     const body = root.querySelector('#unsent-draft-body')?.value || '';
     if (body) copyText(body, 'Copied UNSENT follow-up — send it manually, then click Mark as Sent');
+  });
+
+  root.querySelector('#unsent-del-btn')?.addEventListener('click', (e) => {
+    const msgId = e.currentTarget.getAttribute('data-msg-id');
+    store.update((s) => ({ ...s, messages: s.messages.filter((m) => m.id !== msgId) }));
+    showToast('Unsent draft deleted (syncing to Supabase)');
+  });
+
+  root.querySelectorAll('[data-del-msg]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const msgId = btn.getAttribute('data-del-msg');
+      store.update((s) => ({ ...s, messages: s.messages.filter((m) => m.id !== msgId) }));
+      showToast('Message deleted (syncing to Supabase)');
+    });
+  });
+
+  root.querySelector('#inbox-del-contact')?.addEventListener('click', () => {
+    const id = activeContact.id;
+    store.update((s) => ({
+      ...s,
+      contacts: s.contacts.filter((c) => c.id !== id),
+      messages: s.messages.filter((m) => m.contactId !== id),
+      meetings: s.meetings.filter((mt) => mt.contactId !== id),
+    }));
+    store.setUi({ inboxContactId: null });
+    showToast(`Deleted ${activeContact.company} (syncing to Supabase)`);
   });
 
   root.querySelector('#unsent-mark-sent')?.addEventListener('click', (e) => {

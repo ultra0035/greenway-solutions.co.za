@@ -240,6 +240,9 @@ create index if not exists idx_invoices_status on public.invoices(status);
 
 -- ---------- 11b. Client Quotes / Pricing Proposals (NOT Invoices) ----------
 alter table public.company_settings add column if not exists quote_prefix text not null default 'QT-2026-';
+alter table public.contacts add column if not exists secondary_phone text not null default '';
+alter table public.contacts add column if not exists tiktok_handle text not null default '';
+alter table public.contacts add column if not exists facebook_handle text not null default '';
 
 create table if not exists public.quotes (
   id uuid primary key default gen_random_uuid(),
@@ -254,13 +257,17 @@ create table if not exists public.quotes (
   billing_model text not null default 'once_off' check (billing_model in ('once_off', 'monthly_retainer', 'hybrid')),
   issue_date date not null default current_date,
   valid_until date not null default (current_date + interval '14 days')::date,
-  status text not null default 'Draft' check (status in ('Draft', 'Sent', 'Accepted', 'Declined', 'Expired')),
+  status text not null default 'Pending' check (status in ('Draft', 'Pending', 'Sent', 'Accepted', 'Rejected', 'Declined', 'Expired')),
   terms text not null default 'This is a pricing quotation and NOT a tax invoice. Valid for 14 days from issue date.',
   notes text not null default '',
   converted_invoice_id uuid references public.invoices(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Ensure existing quotes tables also accept Pending & Rejected statuses
+alter table public.quotes drop constraint if exists quotes_status_check;
+alter table public.quotes add constraint quotes_status_check check (status in ('Draft', 'Pending', 'Sent', 'Accepted', 'Rejected', 'Declined', 'Expired'));
 
 create table if not exists public.quote_items (
   id uuid primary key default gen_random_uuid(),

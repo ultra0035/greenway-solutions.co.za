@@ -320,7 +320,10 @@ export function renderPipeline() {
                       </div>
 
                       <div class="flex items-center justify-between gap-2 mt-3" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
-                        <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">${hasUnsent ? 'Send Draft' : 'Outreach'}</button>
+                        <div class="flex gap-2">
+                          <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">${hasUnsent ? 'Send Draft' : 'Outreach'}</button>
+                          <button class="btn btn-xs btn-ghost" data-del-lead="${esc(c.id)}" title="Delete Lead" style="color:var(--red)">✕</button>
+                        </div>
                         ${nextStage ? `
                           <button class="btn btn-xs btn-primary" data-advance-id="${esc(c.id)}" data-advance-to="${esc(nextStage)}">
                             ${nextStage === 'Offer' ? 'Make Offer →' : `${esc(nextStage.split(' ')[0])} →`}
@@ -374,7 +377,12 @@ export function renderPipeline() {
                       </button>
                     ` : `<span class="text-xs text-muted">TBD until Offer</span>`}
                   </td>
-                  <td><button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Outreach Desk</button></td>
+                  <td>
+                    <div class="flex gap-2">
+                      <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Outreach Desk</button>
+                      <button class="btn btn-xs btn-danger" data-del-lead="${esc(c.id)}">Delete</button>
+                    </div>
+                  </td>
                 </tr>
               `;
             }).join('')}
@@ -419,6 +427,21 @@ export function bindPipeline(root) {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       store.navigate('inbox', { inboxContactId: btn.getAttribute('data-pipe-inbox') });
+    });
+  });
+
+  root.querySelectorAll('[data-del-lead]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-del-lead');
+      const c = store.state.contacts.find((x) => x.id === id);
+      store.update((s) => ({
+        ...s,
+        contacts: s.contacts.filter((x) => x.id !== id),
+        messages: s.messages.filter((m) => m.contactId !== id),
+        meetings: s.meetings.filter((mt) => mt.contactId !== id),
+      }));
+      showToast(`Deleted ${c?.company || 'lead'} (syncing to Supabase)`);
     });
   });
 
