@@ -1,11 +1,8 @@
 // Crisp inline SVG icon library + custom Greenway Solutions geometric emblem
 
-export const GREENWAY_LOGO_SVG = `
-<svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-  <path d="M4 17.5C4 10.5 9.5 5 18.5 4.5C18 13.5 13 18.5 6.5 19.5" stroke="#10B981" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M5 19L14.5 9.5" stroke="#6EE7B7" stroke-width="1.9" stroke-linecap="round"/>
-  <circle cx="17.5" cy="6.5" r="1.5" fill="#10B981"/>
-</svg>`;
+export const GREENWAY_LOGO_SVG = `<img src="/img/logo-mark.png" alt="Greenway Solutions" class="gw-logo-mark" style="width:28px;height:28px;object-fit:contain;display:block" />`;
+
+export const GREENWAY_LOGO_FULL = `<img src="/img/logo-full.png" alt="Greenway Solutions — Bringing Ideas to Life" class="gw-logo-full" style="height:52px;width:auto;max-width:240px;object-fit:contain;display:block" />`;
 
 const PATHS = {
   home: '<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>',

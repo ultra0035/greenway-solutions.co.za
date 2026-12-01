@@ -323,15 +323,20 @@ class BosStore {
     }
   }
 
-  persist() {
+  persist({ immediate = false } = {}) {
     this.persistLocalOnly();
     clearTimeout(this.saveTimer);
-    this.saveTimer = setTimeout(() => {
+    const runSync = () => {
       const sb = this.state.supabase;
       if (sb?.url && sb?.anonKey) {
         this.syncNow({ quiet: false });
       }
-    }, 650);
+    };
+    if (immediate) {
+      runSync();
+    } else {
+      this.saveTimer = setTimeout(runSync, 650);
+    }
   }
 
   subscribe(fn) {
@@ -344,10 +349,10 @@ class BosStore {
     for (const fn of this.listeners) fn();
   }
 
-  update(updater) {
+  update(updater, options = {}) {
     const next = typeof updater === 'function' ? updater(this.state) : updater;
     this.state = next;
-    this.persist();
+    this.persist(options);
     this.emit();
   }
 
@@ -379,7 +384,7 @@ class BosStore {
     this.ui.selectedProjectId = null;
     this.ui.selectedInvoiceId = null;
     this.ui.selectedQuoteId = null;
-    this.persist();
+    this.persist({ immediate: true });
     this.emit();
   }
 }

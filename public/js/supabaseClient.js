@@ -869,7 +869,7 @@ async function deleteRemovedRows(base, anonKey, table, keepIds) {
   try {
     const filter = keepIds.length > 0
       ? `id=not.in.(${keepIds.join(',')})`
-      : 'id=not.is.null';
+      : 'id=neq.00000000-0000-0000-0000-000000000000';
     const res = await fetch(`${base}/rest/v1/${table}?${filter}`, {
       method: 'DELETE',
       headers: buildAuthHeaders(anonKey, { Prefer: 'return=minimal' }),

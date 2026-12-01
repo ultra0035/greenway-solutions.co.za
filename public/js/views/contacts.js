@@ -11,13 +11,16 @@ let stageFilter = 'All';
 
 function deleteContactById(id) {
   const c = store.state.contacts.find((x) => x.id === id);
-  store.update((s) => ({
-    ...s,
-    contacts: s.contacts.filter((x) => x.id !== id),
-    messages: s.messages.filter((m) => m.contactId !== id),
-    meetings: s.meetings.filter((mt) => mt.contactId !== id),
-  }));
-  showToast(`Deleted ${c?.company || 'contact'} (syncing to Supabase)`);
+  store.update(
+    (s) => ({
+      ...s,
+      contacts: s.contacts.filter((x) => x.id !== id),
+      messages: s.messages.filter((m) => m.contactId !== id),
+      meetings: s.meetings.filter((mt) => mt.contactId !== id),
+    }),
+    { immediate: true }
+  );
+  showToast(`Deleted ${c?.company || 'contact'} & synced to Supabase`);
 }
 
 export function renderContacts() {

@@ -10,7 +10,7 @@ import {
   addDaysIso,
 } from '../data.js';
 import { calculateInvoiceTotalZar, computeAnalytics } from '../engine.js';
-import { GREENWAY_LOGO_SVG, icon } from '../icons.js';
+import { GREENWAY_LOGO_FULL, icon } from '../icons.js';
 import { store, showToast } from '../store.js';
 
 function nextInvoiceNumber() {
@@ -256,7 +256,7 @@ function renderInvoiceMaker() {
         </div>
 
         <div class="flex justify-between items-center flex-wrap gap-2">
-          <button class="btn btn-danger btn-sm" id="inv-delete">Delete Invoice</button>
+          <button class="btn btn-danger btn-sm" id="inv-delete" data-inv-id="${esc(inv.id)}">Delete Invoice</button>
           <button class="btn btn-primary" id="inv-print-pdf">${icon('printer')} Print / Save PDF</button>
         </div>
       </div>
@@ -264,14 +264,8 @@ function renderInvoiceMaker() {
       <div class="invoice-sheet" id="printable-invoice">
         <div class="flex justify-between items-start gap-4" style="border-bottom:2px solid #0f1f18;padding-bottom:18px">
           <div>
-            <div class="flex items-center gap-2">
-              <div style="width:32px;height:32px;border-radius:8px;background:#0f1f18;display:grid;place-items:center">${GREENWAY_LOGO_SVG}</div>
-              <div>
-                <div style="font-size:18px;font-weight:800;color:#0f1f18">${esc(company.name)}</div>
-                <div style="font-size:11px;color:#4b6156">${esc(company.tagline)}</div>
-              </div>
-            </div>
-            <div style="font-size:11.5px;color:#4b6156;margin-top:10px;line-height:1.5">
+            <div>${GREENWAY_LOGO_FULL}</div>
+            <div style="font-size:11.5px;color:#4b6156;margin-top:8px;line-height:1.5">
               ${esc(company.address)}<br />
               ${esc(company.email)} ${company.phone ? `· ${esc(company.phone)}` : ''}
             </div>
@@ -528,7 +522,7 @@ function renderQuoteMaker() {
         </div>
 
         <div class="flex justify-between items-center flex-wrap gap-2">
-          <button class="btn btn-danger btn-sm" id="qt-delete">Delete Quote</button>
+          <button class="btn btn-danger btn-sm" id="qt-delete" data-qt-id="${esc(qt.id)}">Delete Quote</button>
           <div class="flex gap-2 flex-wrap">
             <button class="btn btn-sm" data-convert-quote="${esc(qt.id)}">Convert → Invoice</button>
             <button class="btn btn-primary" id="qt-print-pdf">${icon('printer')} Print / Save Quote PDF</button>
@@ -540,14 +534,8 @@ function renderQuoteMaker() {
       <div class="invoice-sheet" id="printable-quote">
         <div class="flex justify-between items-start gap-4" style="border-bottom:2px solid #0f1f18;padding-bottom:18px">
           <div>
-            <div class="flex items-center gap-2">
-              <div style="width:32px;height:32px;border-radius:8px;background:#0f1f18;display:grid;place-items:center">${GREENWAY_LOGO_SVG}</div>
-              <div>
-                <div style="font-size:18px;font-weight:800;color:#0f1f18">${esc(company.name)}</div>
-                <div style="font-size:11px;color:#4b6156">${esc(company.tagline)}</div>
-              </div>
-            </div>
-            <div style="font-size:11.5px;color:#4b6156;margin-top:10px;line-height:1.5">
+            <div>${GREENWAY_LOGO_FULL}</div>
+            <div style="font-size:11.5px;color:#4b6156;margin-top:8px;line-height:1.5">
               ${esc(company.address)}<br />
               ${esc(company.email)} ${company.phone ? `· ${esc(company.phone)}` : ''}
             </div>
@@ -883,12 +871,39 @@ export function bindFinance(root) {
     btn.addEventListener('click', () => store.setUi({ financeTab: 'maker', selectedInvoiceId: btn.getAttribute('data-edit-inv') }));
   });
 
+  const deleteInvoiceById = (id, returnToList = false) => {
+    if (!id) return;
+    if (store.ui.selectedInvoiceId === id) store.ui.selectedInvoiceId = null;
+    if (returnToList) store.ui.financeTab = 'invoices';
+    store.update(
+      (s) => ({
+        ...s,
+        invoices: (s.invoices || []).filter((i) => i.id !== id),
+        quotes: (s.quotes || []).map((q) => (q.convertedInvoiceId === id ? { ...q, convertedInvoiceId: null } : q)),
+      }),
+      { immediate: true }
+    );
+    showToast('Invoice deleted & synced to Supabase');
+  };
+
+  const deleteQuoteById = (id, returnToList = false) => {
+    if (!id) return;
+    if (store.ui.selectedQuoteId === id) store.ui.selectedQuoteId = null;
+    if (returnToList) store.ui.financeTab = 'quotes';
+    store.update(
+      (s) => ({
+        ...s,
+        quotes: (s.quotes || []).filter((q) => q.id !== id),
+      }),
+      { immediate: true }
+    );
+    showToast('Quote deleted & synced to Supabase');
+  };
+
   root.querySelectorAll('[data-del-inv-row]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-del-inv-row');
-      store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== id) }));
-      if (store.ui.selectedInvoiceId === id) store.setUi({ selectedInvoiceId: null });
-      showToast('Invoice deleted (syncing to Supabase)');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteInvoiceById(btn.getAttribute('data-del-inv-row'), false);
     });
   });
 
@@ -912,11 +927,9 @@ export function bindFinance(root) {
     btn.addEventListener('click', () => convertQuoteToInvoice(btn.getAttribute('data-convert-quote')));
   });
   root.querySelectorAll('[data-del-quote-row]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-del-quote-row');
-      store.update((s) => ({ ...s, quotes: (s.quotes || []).filter((q) => q.id !== id) }));
-      if (store.ui.selectedQuoteId === id) store.setUi({ selectedQuoteId: null });
-      showToast('Quote deleted (syncing to Supabase)');
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      deleteQuoteById(btn.getAttribute('data-del-quote-row'), false);
     });
   });
 
@@ -950,10 +963,13 @@ export function bindFinance(root) {
     });
   });
 
-  // Invoice Maker Bindings
-  const invId = store.ui.selectedInvoiceId || store.state.invoices[store.state.invoices.length - 1]?.id;
+  // Invoice Maker Bindings — match exact displayed invoice (never stale selectedInvoiceId!)
+  const allInvoices = store.state.invoices || [];
+  const invId = store.ui.selectedInvoiceId && allInvoices.some((i) => i.id === store.ui.selectedInvoiceId)
+    ? store.ui.selectedInvoiceId
+    : allInvoices[allInvoices.length - 1]?.id;
   if (invId && root.querySelector('#inv-num')) {
-    const activeInv = store.state.invoices.find((i) => i.id === invId);
+    const activeInv = allInvoices.find((i) => i.id === invId);
     const patchInv = (fn) => {
       store.update((s) => ({ ...s, invoices: s.invoices.map((i) => (i.id === invId ? fn(i) : i)) }));
     };
@@ -992,17 +1008,18 @@ export function bindFinance(root) {
         patchInv((i) => ({ ...i, items: i.items.filter((_, k) => k !== idx) }));
       });
     });
-    root.querySelector('#inv-delete')?.addEventListener('click', () => {
-      store.update((s) => ({ ...s, invoices: s.invoices.filter((i) => i.id !== invId) }));
-      store.setUi({ financeTab: 'invoices', selectedInvoiceId: null });
-      showToast('Invoice deleted (syncing to Supabase)');
+    root.querySelector('#inv-delete')?.addEventListener('click', (e) => {
+      const targetId = e.currentTarget.getAttribute('data-inv-id') || invId;
+      deleteInvoiceById(targetId, true);
     });
     root.querySelector('#inv-print-pdf')?.addEventListener('click', () => printCleanPdf(activeInv?.invoiceNumber || 'Invoice'));
   }
 
-  // Quote Maker Bindings
+  // Quote Maker Bindings — match exact displayed quote (never stale selectedQuoteId!)
   const quotes = store.state.quotes || [];
-  const qtId = store.ui.selectedQuoteId || quotes[quotes.length - 1]?.id;
+  const qtId = store.ui.selectedQuoteId && quotes.some((q) => q.id === store.ui.selectedQuoteId)
+    ? store.ui.selectedQuoteId
+    : quotes[quotes.length - 1]?.id;
   if (qtId && root.querySelector('#qt-num')) {
     const activeQt = quotes.find((q) => q.id === qtId);
     const patchQt = (fn) => {
@@ -1117,10 +1134,9 @@ export function bindFinance(root) {
       });
     });
 
-    root.querySelector('#qt-delete')?.addEventListener('click', () => {
-      store.update((s) => ({ ...s, quotes: (s.quotes || []).filter((q) => q.id !== qtId) }));
-      store.setUi({ financeTab: 'quotes', selectedQuoteId: null });
-      showToast('Quote deleted (syncing to Supabase)');
+    root.querySelector('#qt-delete')?.addEventListener('click', (e) => {
+      const targetId = e.currentTarget.getAttribute('data-qt-id') || qtId;
+      deleteQuoteById(targetId, true);
     });
     root.querySelector('#qt-print-pdf')?.addEventListener('click', () => printCleanPdf(activeQt?.quoteNumber || 'Quotation'));
   }

@@ -802,11 +802,14 @@ export function bindClients(root) {
     const p = store.state.projects.find((x) => x.id === pid);
     if (store.ui.activeTimer?.projectId === pid) store.ui.activeTimer = null;
     if (store.ui.selectedProjectId === pid) store.ui.selectedProjectId = null;
-    store.update((s) => ({
-      ...s,
-      projects: s.projects.filter((x) => x.id !== pid),
-    }));
-    showToast(`Deleted project "${p?.name || 'Project'}" (syncing to Supabase)`);
+    store.update(
+      (s) => ({
+        ...s,
+        projects: s.projects.filter((x) => x.id !== pid),
+      }),
+      { immediate: true }
+    );
+    showToast(`Deleted project "${p?.name || 'Project'}" & synced to Supabase`);
   };
 
   root.querySelectorAll('[data-del-project]').forEach((btn) => {
@@ -820,13 +823,16 @@ export function bindClients(root) {
       const removedProjIds = new Set(store.state.projects.filter((p) => p.clientId === cid).map((p) => p.id));
       if (store.ui.activeTimer && removedProjIds.has(store.ui.activeTimer.projectId)) store.ui.activeTimer = null;
       if (store.ui.selectedProjectId && removedProjIds.has(store.ui.selectedProjectId)) store.ui.selectedProjectId = null;
-      store.update((s) => ({
-        ...s,
-        clients: s.clients.filter((c) => c.id !== cid),
-        projects: s.projects.filter((p) => p.clientId !== cid),
-        invoices: s.invoices.filter((i) => i.clientId !== cid),
-      }));
-      showToast(`Deleted client ${cl?.company || 'Client'} & linked projects (syncing to Supabase)`);
+      store.update(
+        (s) => ({
+          ...s,
+          clients: s.clients.filter((c) => c.id !== cid),
+          projects: s.projects.filter((p) => p.clientId !== cid),
+          invoices: s.invoices.filter((i) => i.clientId !== cid),
+        }),
+        { immediate: true }
+      );
+      showToast(`Deleted client ${cl?.company || 'Client'} & linked projects`);
     });
   });
 
