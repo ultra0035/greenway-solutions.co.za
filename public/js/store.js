@@ -126,14 +126,16 @@ class BosStore {
     }
 
     const remoteCount = countWorkspaceRecords(res.state);
+    const alreadySyncedBefore = Boolean(sb.connected && sb.lastSyncedAt);
 
-    // Protect local work: if local has records and remote DB is completely empty, push local up!
-    if ((!res.state || remoteCount === 0) && localCount > 0) {
+    // Only push local records up automatically on a FIRST-TIME connect to an empty DB.
+    // Once connected, Supabase is the source of truth (so deleting rows in Supabase or on another device stays deleted!).
+    if ((!res.state || remoteCount === 0) && localCount > 0 && !alreadySyncedBefore) {
       await this.syncNow({ quiet: true });
       return;
     }
 
-    if (res.state && remoteCount > 0) {
+    if (res.state) {
       const base = createEmptyState();
       const summaryParts = [];
       if (res.state.contacts?.length) summaryParts.push(`${res.state.contacts.length} contacts`);
@@ -141,7 +143,9 @@ class BosStore {
       if (res.state.projects?.length) summaryParts.push(`${res.state.projects.length} projects`);
       if (res.state.quotes?.length) summaryParts.push(`${res.state.quotes.length} quotes`);
       if (res.state.invoices?.length) summaryParts.push(`${res.state.invoices.length} invoices`);
-      const summary = `Loaded from Supabase (${res.source === 'tables' ? 'SQL tables' : 'live sync'}): ${summaryParts.join(', ')}`;
+      const summary = summaryParts.length
+        ? `Loaded from Supabase (${res.source === 'tables' ? 'SQL tables' : 'live sync'}): ${summaryParts.join(', ')}`
+        : 'Synced with Supabase (0 records)';
 
       const merged = {
         ...base,
@@ -168,10 +172,7 @@ class BosStore {
       this.persistLocalOnly();
       this.emit();
 
-      // If recovered from normalized SQL tables because snapshot was empty/stale, heal the snapshot now
-      if (res.source === 'tables') {
-        await this.syncNow({ quiet: true });
-      } else if (!silent && localCount === 0) {
+      if (!silent && localCount === 0 && remoteCount > 0) {
         showToast(summary);
       }
     }

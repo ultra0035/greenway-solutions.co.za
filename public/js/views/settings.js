@@ -127,6 +127,7 @@ export function renderSettings() {
             <button class="btn btn-sm" id="set-export-json">${icon('download')} Export Backup (.json)</button>
             <button class="btn btn-sm" id="set-import-btn">${icon('upload')} Import Backup</button>
             <input type="file" id="set-import-file" accept=".json" style="display:none" />
+            <button class="btn btn-sm btn-danger" id="set-clear-logs">Clear Activity Logs</button>
             <button class="btn btn-sm btn-danger" id="set-clear-all">Clear All Workspace Data</button>
           </div>
         </div>
@@ -319,8 +320,13 @@ export function bindSettings(root) {
     reader.readAsText(file);
   });
 
+  root.querySelector('#set-clear-logs')?.addEventListener('click', () => {
+    store.update((s) => ({ ...s, automationLog: [] }));
+    showToast('All activity logs cleared (syncing to Supabase)');
+  });
+
   root.querySelector('#set-clear-all')?.addEventListener('click', () => {
     store.clearWorkspace();
-    showToast('Workspace cleared to a clean production slate');
+    showToast('Workspace & Supabase tables cleared to a clean production slate');
   });
 }

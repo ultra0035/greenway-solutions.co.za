@@ -3,7 +3,7 @@
 import { esc, formatZar, formatDate, formatTimeShort, stageBadgeClass } from '../data.js';
 import { computeAnalytics } from '../engine.js';
 import { icon } from '../icons.js';
-import { store } from '../store.js';
+import { store, showToast } from '../store.js';
 
 export function renderOverview() {
   const { state } = store;
@@ -152,13 +152,19 @@ export function renderOverview() {
             <h3 class="card-title">Recent Activity & Follow-Up Log</h3>
             <p class="card-subtitle">Manual sends, customer replies & 4-day follow-up transitions</p>
           </div>
-          <span class="badge ${state.supabase?.connected ? 'badge-brand' : ''}">${state.supabase?.connected ? 'Supabase Live' : 'Local Ready'}</span>
+          <div class="flex items-center gap-2">
+            ${(state.automationLog || []).length ? `<button class="btn btn-xs btn-danger" id="ov-clear-logs">Clear Logs</button>` : ''}
+            <span class="badge ${state.supabase?.connected ? 'badge-brand' : ''}">${state.supabase?.connected ? 'Supabase Live' : 'Local Ready'}</span>
+          </div>
         </div>
         <div class="flex-col gap-2">
-          ${(state.automationLog || []).slice(0, 6).map((log) => `
-            <div class="flex items-center justify-between gap-3" style="padding:9px 11px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border)">
-              <div class="text-sm">${esc(log.text)}</div>
-              <div class="mono text-xs text-muted" style="flex-shrink:0">${formatTimeShort(log.timestamp)}</div>
+          ${(state.automationLog || []).slice(0, 8).map((log, idx) => `
+            <div class="flex items-center justify-between gap-2" style="padding:9px 11px;border-radius:8px;background:var(--bg-subtle);border:1px solid var(--border)">
+              <div class="text-sm" style="flex:1;min-width:0">${esc(log.text)}</div>
+              <div class="flex items-center gap-2" style="flex-shrink:0">
+                <div class="mono text-xs text-muted">${formatTimeShort(log.timestamp)}</div>
+                <button class="btn btn-xs btn-ghost" data-del-log="${esc(log.id || String(idx))}" title="Delete activity log" style="padding:1px 5px;min-height:auto;color:var(--red)">✕</button>
+              </div>
             </div>
           `).join('') || `<div class="text-muted text-sm" style="padding:16px 0">Activity will appear here as you log outreach, replies, and invoices.</div>`}
         </div>
@@ -187,6 +193,22 @@ export function bindOverview(root) {
         inboxContactId: btn.getAttribute('data-open-inbox'),
         inboxChannel: btn.getAttribute('data-open-ch') || 'whatsapp',
       });
+    });
+  });
+
+  root.querySelector('#ov-clear-logs')?.addEventListener('click', () => {
+    store.update((s) => ({ ...s, automationLog: [] }));
+    showToast('All activity logs deleted (syncing to Supabase)');
+  });
+
+  root.querySelectorAll('[data-del-log]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.getAttribute('data-del-log');
+      store.update((s) => ({
+        ...s,
+        automationLog: (s.automationLog || []).filter((lg, idx) => String(lg.id || idx) !== key),
+      }));
+      showToast('Activity log removed (syncing to Supabase)');
     });
   });
 }

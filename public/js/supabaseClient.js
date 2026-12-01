@@ -530,6 +530,7 @@ export async function loadWorkspaceFromSupabase(url, anonKey) {
       }
     }
 
+    const tablesReachable = Boolean(contactsRes.ok && clientsRes.ok);
     const tableState = reconstructStateFromTables(
       {
         company_settings: companyRes.rows,
@@ -544,28 +545,23 @@ export async function loadWorkspaceFromSupabase(url, anonKey) {
         project_attachments: attRes.rows,
         invoices: invRes.rows,
         invoice_items: invItemsRes.rows,
-        quotes: quotesRes.rows,
-        quote_items: quoteItemsRes.rows,
+        quotes: quotesRes.ok ? quotesRes.rows : [],
+        quote_items: quoteItemsRes.ok ? quoteItemsRes.rows : [],
         activity_logs: logsRes.rows,
       },
-      snapshotState
+      // Only fall back to snapshot quotes if the quotes SQL table doesn't exist yet
+      quotesRes.ok ? { ...snapshotState, quotes: [] } : snapshotState
     );
 
-    const snapCount = countStateRecords(snapshotState);
-    const tableCount = countStateRecords(tableState);
-
-    // If the normalized SQL tables have MORE records (e.g., an empty phone overwrote snapshot),
-    // recover straight from the SQL tables!
-    if (tableCount > snapCount) {
+    // Live SQL tables are the single source of truth whenever reachable —
+    // guarantees rows deleted in BOS OR directly in Supabase Table Editor never come back from a stale snapshot!
+    if (tablesReachable) {
       return { ok: true, state: tableState, source: 'tables', updatedAt, error: '' };
     }
-    if (snapshotState && snapCount > 0) {
+    if (snapshotState) {
       return { ok: true, state: snapshotState, source: 'snapshot', updatedAt, error: '' };
     }
-    if (tableCount > 0) {
-      return { ok: true, state: tableState, source: 'tables', updatedAt, error: '' };
-    }
-    return { ok: true, state: snapshotState, source: 'empty', updatedAt, error: '' };
+    return { ok: true, state: null, source: 'empty', updatedAt, error: '' };
   } catch (err) {
     return { ok: false, state: null, source: 'none', error: `Network error: ${err.message}` };
   }
@@ -1013,6 +1009,7 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
       'meetings',
       'outreach_messages',
       'contacts',
+      'activity_logs',
     ];
 
     for (const table of deleteOrder) {
