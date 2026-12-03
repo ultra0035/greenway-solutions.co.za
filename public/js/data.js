@@ -1,9 +1,11 @@
 // Greenway Solutions BOS — Production Constants, Commercial Fee Calculators & Clean Empty State (Zero Demo Data)
 
 export const PIPELINE_STAGES = [
+  'Uncontacted',
   '1st Outreach',
   '2nd Outreach',
   '3rd Outreach',
+  'Replied',
   'Call',
   'Interested',
   'Offer',
@@ -30,6 +32,27 @@ export function esc(str) {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
+}
+
+export function normalizeSaPhone(phone) {
+  const raw = String(phone || '').trim();
+  if (!raw) return '';
+  const digits = raw.replace(/[^\d+]/g, '');
+  // Convert South African local 10-digit numbers like 067 778 1805 -> +27 67 778 1805
+  const clean = digits.startsWith('00') ? `+${digits.slice(2)}` : digits;
+  if (/^0\d{9}$/.test(clean)) {
+    const body = clean.slice(1);
+    return `+27 ${body.slice(0, 2)} ${body.slice(2, 5)} ${body.slice(5)}`;
+  }
+  if (/^\+27\d{9}$/.test(clean)) {
+    const body = clean.slice(3);
+    return `+27 ${body.slice(0, 2)} ${body.slice(2, 5)} ${body.slice(5)}`;
+  }
+  if (/^27\d{9}$/.test(clean)) {
+    const body = clean.slice(2);
+    return `+27 ${body.slice(0, 2)} ${body.slice(2, 5)} ${body.slice(5)}`;
+  }
+  return raw;
 }
 
 export function formatZar(amount) {
@@ -102,6 +125,7 @@ export function calculateQuoteTotals(quote) {
 export function stageBadgeClass(stage) {
   switch (stage) {
     case 'Won':
+    case 'Replied':
       return 'badge-brand';
     case 'Booked Meeting':
     case 'Offer':

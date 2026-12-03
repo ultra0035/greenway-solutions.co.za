@@ -1,4 +1,4 @@
-// Founder Command Overview — Clean Production Pulse (Zero Demo Data, Zero External Messaging APIs)
+// Founder Command Overview — Manual Stage Tracking, Actionable Advice (4d+ Follow-Ups), Industry Niche Pills & 11-Stage Pipeline Pulse
 
 import { esc, formatZar, formatDate, formatTimeShort, stageBadgeClass } from '../data.js';
 import { computeAnalytics } from '../engine.js';
@@ -8,91 +8,123 @@ import { store, showToast } from '../store.js';
 export function renderOverview() {
   const { state } = store;
   const stats = computeAnalytics(state);
-  const unsentMsgs = state.messages.filter((m) => m.status === 'unsent');
-  const upcomingMeetings = [...state.meetings]
+  const upcomingMeetings = [...(state.meetings || [])]
     .filter((m) => m.status === 'Scheduled')
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
     .slice(0, 4);
-  const currentProjects = state.projects.filter((p) => p.status === 'Current');
+  const currentProjects = (state.projects || []).filter((p) => p.status === 'Current');
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Founder Command Center</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Bringing ideas to life. Manual outreach, 4-day follow-ups, structured ZAR projects & Supabase sync.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Bringing ideas to life. Manual 11-stage outreach tracking, 4-day follow-up advice & niche insights.</p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Lead Sorter</button>
-        <button class="btn" data-go="inbox">${icon('inbox')} Outreach Desk ${stats.unsentCount ? `<span class="badge badge-amber">${stats.unsentCount} unsent</span>` : ''}</button>
-        <button class="btn" data-go="clients">${icon('briefcase')} New Project</button>
-        <button class="btn" data-go="finance" data-tab="maker">${icon('receipt')} New ZAR Invoice</button>
+        <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Import Maps CSV</button>
+        <button class="btn" data-go="inbox">${icon('inbox')} Outreach Desk ${stats.dueTotalCount ? `<span class="badge badge-amber">${stats.dueTotalCount} due 4d+</span>` : ''}</button>
+        <button class="btn" data-go="pipeline">${icon('kanban')} 11-Stage Pipeline</button>
+        <button class="btn" data-go="finance" data-tab="maker">${icon('receipt')} New Invoice</button>
       </div>
     </div>
 
+    <!-- Manual Outreach & Revenue KPIs (No WhatsApp/Email API Response-Rate Clutter) -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Priced Offers & Meetings</span><span class="badge badge-sky">${state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length} open</span></div>
-        <div class="kpi-value">${formatZar(stats.offerStageZar)}</div>
+        <div class="kpi-label"><span>Uncontacted Ready</span><span class="badge badge-sky">${state.contacts.length} total</span></div>
+        <div class="kpi-value">${stats.uncontactedCount}</div>
+        <div class="kpi-meta">${stats.contactedCount} contacted · ${stats.inOutreachCount} in outreach</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Due for Follow-Up (4d+)</span><span class="badge badge-amber">Advice</span></div>
+        <div class="kpi-value">${stats.dueTotalCount}</div>
+        <div class="kpi-meta">${stats.due2ndCount} for 2nd Outreach · ${stats.due3rdCount} for 3rd</div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-label"><span>Manual Reply Rate</span><span class="badge badge-brand">${stats.repliedCount} Replied+</span></div>
+        <div class="kpi-value">${stats.manualReplyRatePct}%</div>
         <div class="kpi-meta">Win rate <span class="mono font-semibold">${stats.winRatePct}%</span> · ${stats.wonCount} won</div>
       </div>
 
       <div class="kpi-card">
-        <div class="kpi-label"><span>Monthly Retainers (MRR)</span><span class="badge badge-brand">${stats.activeRetainerCount} active</span></div>
-        <div class="kpi-value">${formatZar(stats.mrrZar)}<span class="text-muted text-xs" style="font-weight:500">/mo</span></div>
-        <div class="kpi-meta">${currentProjects.length} active client project(s)</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label"><span>Collected Income (ZAR)</span><span class="badge">No VAT</span></div>
+        <div class="kpi-label"><span>Collected Income (ZAR)</span><span class="badge">MRR ${formatZar(stats.mrrZar)}</span></div>
         <div class="kpi-value">${formatZar(stats.collectedZar)}</div>
         <div class="progress-track mt-2"><div class="progress-fill" style="width:${stats.vatThresholdPct}%"></div></div>
-        <div class="kpi-meta text-xs">${stats.vatThresholdPct}% of R1,000,000 SA VAT threshold</div>
-      </div>
-
-      <div class="kpi-card">
-        <div class="kpi-label"><span>4-Day Unsent Follow-Ups</span><span class="badge badge-amber">Queue</span></div>
-        <div class="kpi-value">${stats.unsentCount}</div>
-        <div class="kpi-meta">Prepared after 4 days of no reply</div>
+        <div class="kpi-meta text-xs">${stats.vatThresholdPct}% of R1M VAT threshold · ${currentProjects.length} active project(s)</div>
       </div>
     </div>
 
+    <!-- Industry / Niche Summary Pills (Clickable to Filter Contacts CRM) -->
+    <div class="card mb-4">
+      <div class="card-header" style="margin-bottom:10px">
+        <div>
+          <h3 class="card-title">Company Niches & Industries</h3>
+          <p class="card-subtitle">Click any niche badge to view those leads in Contacts CRM</p>
+        </div>
+        <button class="btn btn-xs" data-go="analytics">Full Niche Breakdown →</button>
+      </div>
+      ${stats.nicheStats.length ? `
+        <div class="flex flex-wrap gap-2">
+          ${stats.nicheStats.map((n) => `
+            <button class="niche-pill" data-niche-jump="${esc(n.niche)}" title="${n.uncontacted} uncontacted · ${n.replied} replied · ${n.won} won">
+              <span>${esc(n.niche)}</span>
+              <span class="niche-pill-count">${n.total}</span>
+            </button>
+          `).join('')}
+        </div>
+      ` : `
+        <div class="text-muted text-sm">Import a Google Maps CSV in <strong>Lead Sorter</strong> to see your niche breakdown automatically (e.g. Laundromat · 6, Dog Groomer · 10, Plumber · 38).</div>
+      `}
+    </div>
+
     <div class="grid-main-side mb-4">
+      <!-- Actionable Founder Advice & 4-Day Follow-Up Queue -->
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Action Queue — Unsent 4-Day Follow-Ups</h3>
-            <p class="card-subtitle">Leads auto-moved after 4 days of silence. Copy, send manually, and click Mark as Sent.</p>
+            <h3 class="card-title">Founder Advice & 4-Day Follow-Up Queue</h3>
+            <p class="card-subtitle">Smart nudges based on your manual pipeline moves — stages never auto-change.</p>
           </div>
           <button class="btn btn-sm" data-go="inbox">Open Outreach Desk</button>
         </div>
-        ${unsentMsgs.length ? `
-          <div class="flex-col gap-2">
-            ${unsentMsgs.map((m) => {
-              const c = state.contacts.find((x) => x.id === m.contactId);
-              if (!c) return '';
-              return `
-                <div class="flex items-center justify-between gap-3" style="padding:11px 12px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border)">
+
+        <div class="flex-col gap-2 mb-3">
+          ${stats.adviceItems.slice(0, 3).map((adv) => `
+            <div class="flex items-center justify-between gap-3 flex-wrap" style="padding:11px 13px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border)">
+              <div style="min-width:0;flex:1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="badge ${adv.priority === 'amber' ? 'badge-amber' : adv.priority === 'brand' ? 'badge-brand' : 'badge-sky'}">${adv.priority === 'amber' ? 'Action' : adv.priority === 'brand' ? 'Insight' : 'Next'}</span>
+                  <span class="font-semibold text-sm">${esc(adv.title)}</span>
+                </div>
+                <div class="text-secondary text-xs mt-2">${esc(adv.detail)}</div>
+              </div>
+              <button class="btn btn-sm ${adv.priority === 'amber' ? 'btn-primary' : ''}" data-advice-route="${esc(adv.route)}" data-advice-filter="${esc(adv.filter || '')}" data-advice-niche="${esc(adv.niche || '')}">${esc(adv.actionLabel)}</button>
+            </div>
+          `).join('')}
+        </div>
+
+        ${stats.dueLeads.length ? `
+          <div style="border-top:1px solid var(--border);padding-top:12px">
+            <div class="text-xs font-semibold text-muted mb-2" style="text-transform:uppercase;letter-spacing:0.06em">Leads Ready for Next Follow-Up (4+ Days)</div>
+            <div class="flex-col gap-2">
+              ${stats.dueLeads.slice(0, 5).map(({ contact: c, daysInStage, nextStage }) => `
+                <div class="flex items-center justify-between gap-3 flex-wrap" style="padding:10px 12px;border-radius:9px;background:var(--bg-subtle);border:1px solid var(--border)">
                   <div style="min-width:0;flex:1">
                     <div class="flex items-center gap-2 flex-wrap">
-                      <span class="font-semibold">${esc(c.company)}</span>
-                      <span class="text-muted text-xs">${esc(c.name)}</span>
+                      <span class="font-semibold text-sm">${esc(c.company)}</span>
                       <span class="badge ${stageBadgeClass(c.stage)}">${esc(c.stage)}</span>
-                      <span class="badge badge-amber">UNSENT</span>
+                      <span class="badge badge-amber">⏰ ${daysInStage}d → ${esc(nextStage)}</span>
                     </div>
-                    <div class="text-secondary text-sm truncate mt-2">${esc(m.body)}</div>
+                    <div class="text-xs text-muted mt-2">${esc(c.industry || 'General')}${c.location ? ` · ${esc(c.location)}` : ''}${c.phone ? ` · ${esc(c.phone)}` : ''}</div>
                   </div>
-                  <button class="btn btn-primary btn-sm" data-open-inbox="${esc(c.id)}" data-open-ch="${esc(m.channel)}">Send & Mark Sent →</button>
+                  <button class="btn btn-primary btn-xs" data-open-inbox="${esc(c.id)}" data-open-tab="${nextStage === '2nd Outreach' ? '2nd' : '3rd'}">Prep ${esc(nextStage)} →</button>
                 </div>
-              `;
-            }).join('')}
+              `).join('')}
+            </div>
           </div>
-        ` : `
-          <div class="text-muted text-sm" style="padding:18px 0">
-            ${state.contacts.length
-              ? 'All caught up — no unsent 4-day follow-ups pending right now.'
-              : 'Welcome to your clean production BOS! Start by adding leads in <strong>Contacts</strong> or <strong>Lead Sorter</strong>, or connect your <strong>Supabase</strong> database in Settings.'}
-          </div>
-        `}
+        ` : ''}
       </div>
 
       <div class="card">
@@ -111,7 +143,7 @@ export function renderOverview() {
                 <div class="flex items-center justify-between gap-2" style="padding:10px 12px;border-radius:9px;background:var(--surface-elevated);border:1px solid var(--border)">
                   <div style="min-width:0">
                     <div class="font-semibold text-sm truncate">${esc(m.title)}</div>
-                    <div class="text-xs text-muted">${formatDate(m.date)} · <span class="mono">${esc(m.time)}</span> · ${esc(m.channel)}${contact ? ` · ${esc(contact.name)}` : ''}</div>
+                    <div class="text-xs text-muted">${formatDate(m.date)} · <span class="mono">${esc(m.time)}</span> · ${esc(m.channel)}${contact ? ` · ${esc(contact.company || contact.name)}` : ''}</div>
                   </div>
                   <span class="badge badge-sky">${m.durationMin}m</span>
                 </div>
@@ -126,18 +158,25 @@ export function renderOverview() {
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">9-Stage Sales Pipeline Snapshot</h3>
-            <p class="card-subtitle">Manual outreach progression (ZAR values entered at Offer stage)</p>
+            <h3 class="card-title">11-Stage Manual Pipeline Snapshot</h3>
+            <p class="card-subtitle">Uncontacted → Outreach → Replied → Close (you control every stage move)</p>
           </div>
           <button class="btn btn-sm" data-go="pipeline">Open Kanban</button>
         </div>
         <div class="flex-col gap-2">
           ${stats.stageCounts.map((s) => {
             const pct = state.contacts.length ? Math.round((s.count / state.contacts.length) * 100) : 0;
+            const fillClass = s.stage === 'Lost / Ghosted'
+              ? 'red'
+              : s.stage === 'Uncontacted' || s.stage === 'Booked Meeting' || s.stage === 'Offer'
+                ? 'sky'
+                : s.stage === '2nd Outreach' || s.stage === '3rd Outreach'
+                  ? 'amber'
+                  : '';
             return `
               <div class="flex items-center gap-3">
                 <div style="width:128px;font-size:12.5px" class="truncate">${esc(s.stage)}</div>
-                <div class="progress-track" style="flex:1"><div class="progress-fill ${s.stage === 'Lost / Ghosted' ? 'red' : s.stage === 'Booked Meeting' || s.stage === 'Offer' ? 'sky' : ''}" style="width:${Math.max(pct, s.count ? 8 : 0)}%"></div></div>
+                <div class="progress-track" style="flex:1"><div class="progress-fill ${fillClass}" style="width:${Math.max(pct, s.count ? 6 : 0)}%"></div></div>
                 <div class="mono text-xs" style="width:28px;text-align:right">${s.count}</div>
                 <div class="mono text-xs text-muted" style="width:86px;text-align:right">${s.valueZar > 0 ? formatZar(s.valueZar) : '—'}</div>
               </div>
@@ -149,8 +188,8 @@ export function renderOverview() {
       <div class="card">
         <div class="card-header">
           <div>
-            <h3 class="card-title">Recent Activity & Follow-Up Log</h3>
-            <p class="card-subtitle">Manual sends, customer replies & 4-day follow-up transitions</p>
+            <h3 class="card-title">Recent Activity Log</h3>
+            <p class="card-subtitle">CSV imports, manual stage moves, quotes & invoices</p>
           </div>
           <div class="flex items-center gap-2">
             ${(state.automationLog || []).length ? `<button class="btn btn-xs btn-danger" id="ov-clear-logs">Clear Logs</button>` : ''}
@@ -166,7 +205,7 @@ export function renderOverview() {
                 <button class="btn btn-xs btn-ghost" data-del-log="${esc(log.id || String(idx))}" title="Delete activity log" style="padding:1px 5px;min-height:auto;color:var(--red)">✕</button>
               </div>
             </div>
-          `).join('') || `<div class="text-muted text-sm" style="padding:16px 0">Activity will appear here as you log outreach, replies, and invoices.</div>`}
+          `).join('') || `<div class="text-muted text-sm" style="padding:16px 0">Activity will appear here as you import leads, move stages, and send quotes.</div>`}
         </div>
         <div class="flex items-center justify-between mt-3" style="border-top:1px solid var(--border);padding-top:10px">
           <span class="text-xs text-muted">Pending: <strong class="mono">${formatZar(stats.pendingZar)}</strong> · Overdue: <strong class="mono" style="color:var(--red)">${formatZar(stats.overdueZar)}</strong></span>
@@ -187,27 +226,49 @@ export function bindOverview(root) {
     });
   });
 
+  root.querySelectorAll('[data-niche-jump]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const niche = btn.getAttribute('data-niche-jump');
+      store.navigate('contacts', { contactsNicheFilter: niche });
+    });
+  });
+
+  root.querySelectorAll('[data-advice-route]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const route = btn.getAttribute('data-advice-route');
+      const filter = btn.getAttribute('data-advice-filter');
+      const niche = btn.getAttribute('data-advice-niche');
+      const uiPatch = {};
+      if (filter) uiPatch.inboxFilter = filter;
+      if (niche) uiPatch.contactsNicheFilter = niche;
+      store.navigate(route, uiPatch);
+    });
+  });
+
   root.querySelectorAll('[data-open-inbox]').forEach((btn) => {
     btn.addEventListener('click', () => {
       store.navigate('inbox', {
         inboxContactId: btn.getAttribute('data-open-inbox'),
-        inboxChannel: btn.getAttribute('data-open-ch') || 'whatsapp',
+        outreachStageTab: btn.getAttribute('data-open-tab') || '2nd',
       });
     });
   });
 
   root.querySelector('#ov-clear-logs')?.addEventListener('click', () => {
-    store.update((s) => ({ ...s, automationLog: [] }));
+    store.update((s) => ({ ...s, automationLog: [] }), { immediate: true });
     showToast('All activity logs deleted (syncing to Supabase)');
   });
 
   root.querySelectorAll('[data-del-log]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const key = btn.getAttribute('data-del-log');
-      store.update((s) => ({
-        ...s,
-        automationLog: (s.automationLog || []).filter((lg, idx) => String(lg.id || idx) !== key),
-      }));
+      store.update(
+        (s) => ({
+          ...s,
+          automationLog: (s.automationLog || []).filter((lg, idx) => String(lg.id || idx) !== key),
+        }),
+        { immediate: true }
+      );
       showToast('Activity log removed (syncing to Supabase)');
     });
   });

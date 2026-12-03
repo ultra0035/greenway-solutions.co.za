@@ -17,15 +17,15 @@ import { renderAnalytics, bindAnalytics } from './views/analytics.js';
 import { renderSettings, bindSettings } from './views/settings.js';
 
 const ROUTE_META = {
-  overview: { title: 'Command Overview', sub: 'Founder production pulse', render: renderOverview, bind: bindOverview },
-  'lead-sorter': { title: 'Lead Sorter Agent', sub: 'TikTok & Facebook screenshot batch sorter', render: renderLeadSorter, bind: bindLeadSorter },
-  contacts: { title: 'Contacts CRM', sub: 'Saved leads, Save Date & 4-day follow-up status', render: renderContacts, bind: bindContacts },
-  inbox: { title: 'Outreach & Reply Desk', sub: 'Manual WhatsApp/Email logging, AI 3-reply drafts & 4-day queue', render: renderInbox, bind: bindInbox },
-  pipeline: { title: 'Outreach Pipeline', sub: 'Manual 9-stage Kanban & Offer-stage ZAR pricing', render: renderPipeline, bind: bindPipeline },
+  overview: { title: 'Command Overview', sub: 'Founder pulse, 4-day follow-up advice & niche summary', render: renderOverview, bind: bindOverview },
+  'lead-sorter': { title: 'Lead Sorter Agent', sub: 'Google Maps CSV importer & TikTok/Facebook screenshot sorter', render: renderLeadSorter, bind: bindLeadSorter },
+  contacts: { title: 'Contacts CRM', sub: 'Scraped leads, locations, reviews & niche filters', render: renderContacts, bind: bindContacts },
+  inbox: { title: 'Outreach Prep Desk', sub: 'Personalized 1st, 2nd & 3rd outreach messages & reply helper', render: renderInbox, bind: bindInbox },
+  pipeline: { title: 'Outreach Pipeline', sub: 'Manual 11-stage Kanban & Offer-stage ZAR pricing', render: renderPipeline, bind: bindPipeline },
   calendar: { title: 'Meeting Calendar', sub: 'Month Grid, Week & Agenda synced to Booked Meeting', render: renderCalendar, bind: bindCalendar },
   clients: { title: 'Clients & PM Suite', sub: 'Once-Off Staged Projects, Monthly Retainers, Kanban & Portals', render: renderClients, bind: bindClients },
   finance: { title: 'Quotes, Retainers & Invoices', sub: 'Client Pricing Quotes, ZAR Non-VAT Invoices & Monthly Retainers', render: renderFinance, bind: bindFinance },
-  analytics: { title: 'Analytics', sub: 'Funnel conversion, channel rates & R1M VAT tracker', render: renderAnalytics, bind: bindAnalytics },
+  analytics: { title: 'Analytics', sub: 'Manual stage funnel, 4-day advice, niche stats & R1M VAT tracker', render: renderAnalytics, bind: bindAnalytics },
   settings: { title: 'Supabase & Brand', sub: 'Database connection, SA EFT banking & backups', render: renderSettings, bind: bindSettings },
 };
 
@@ -136,7 +136,7 @@ function renderApp() {
             <span class="listener-dot" style="${sbError ? 'background:var(--red);box-shadow:none' : ''}"></span>
             <span>${sbError ? 'Sync Error · View' : sbLive ? 'Supabase Connected' : 'Local Mode · Connect DB'}</span>
           </button>
-          <div class="text-xs text-muted mt-2" style="text-align:center">BOS v3 Production · ZAR Non-VAT</div>
+          <div class="text-xs text-muted mt-2" style="text-align:center">BOS v4 Production · ZAR Non-VAT</div>
         </div>
       </aside>
 

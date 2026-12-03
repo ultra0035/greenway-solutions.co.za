@@ -7,12 +7,14 @@
 // Surfaces exact HTTP/Supabase error messages so saves NEVER fail silently.
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const VALID_PLATFORMS = new Set(['TikTok', 'Facebook', 'Manual']);
+const VALID_PLATFORMS = new Set(['Google Maps', 'TikTok', 'Facebook', 'Manual']);
 const VALID_HEAT = new Set(['Hot', 'Warm', 'Cold']);
 const VALID_STAGES = new Set([
+  'Uncontacted',
   '1st Outreach',
   '2nd Outreach',
   '3rd Outreach',
+  'Replied',
   'Call',
   'Interested',
   'Offer',
@@ -253,17 +255,24 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
       secondaryPhone: c.secondary_phone || sc.secondaryPhone || '',
       email: c.email || '',
       website: c.website || '',
-      platform: c.platform || 'Manual',
+      platform: c.platform || sc.platform || 'Manual',
       handle: c.handle || '',
       tiktokHandle: c.tiktok_handle || sc.tiktokHandle || (c.platform === 'TikTok' ? c.handle || '' : ''),
       facebookHandle: c.facebook_handle || sc.facebookHandle || (c.platform === 'Facebook' ? c.handle || '' : ''),
+      location: c.location || sc.location || '',
+      rating: Number(c.rating ?? sc.rating) || 0,
+      reviewCount: Number(c.review_count ?? sc.reviewCount) || 0,
+      businessHours: c.business_hours || sc.businessHours || '',
+      googleMapsUrl: c.google_maps_url || sc.googleMapsUrl || '',
+      reviewSnippet: c.review_snippet || sc.reviewSnippet || '',
       likes: Number(c.likes) || 0,
       followers: Number(c.followers) || 0,
       extractedInfo: c.extracted_info || '',
       opportunityFlags: Array.isArray(c.opportunity_flags) ? c.opportunity_flags : [],
       heatScore: c.heat_score || 'Warm',
       saveDate: c.save_date || todayFallback(),
-      stage: c.stage || '1st Outreach',
+      stage: c.stage || sc.stage || 'Uncontacted',
+      stageChangedAt: c.stage_changed_at || sc.stageChangedAt || c.last_outbound_at || null,
       dealValueZar: Number(c.deal_value_zar) || 0,
       outboundCount: Number(c.outbound_count) || 0,
       lastOutboundAt: c.last_outbound_at || null,
@@ -598,13 +607,20 @@ export function buildNormalizedSupabasePayloads(state) {
       handle: String(c.handle || c.tiktokHandle || c.facebookHandle || ''),
       tiktok_handle: String(c.tiktokHandle || ''),
       facebook_handle: String(c.facebookHandle || ''),
+      location: String(c.location || ''),
+      rating: Math.min(5, Math.max(0, Number(c.rating) || 0)),
+      review_count: Math.max(0, Math.round(Number(c.reviewCount) || 0)),
+      business_hours: String(c.businessHours || ''),
+      google_maps_url: String(c.googleMapsUrl || ''),
+      review_snippet: String(c.reviewSnippet || ''),
       likes: Math.max(0, Math.round(Number(c.likes) || 0)),
       followers: Math.max(0, Math.round(Number(c.followers) || 0)),
       extracted_info: String(c.extractedInfo || ''),
       opportunity_flags: Array.isArray(c.opportunityFlags) ? c.opportunityFlags.map(String) : [],
       heat_score: VALID_HEAT.has(c.heatScore) ? c.heatScore : 'Warm',
       save_date: cleanDate(c.saveDate, today),
-      stage: VALID_STAGES.has(c.stage) ? c.stage : '1st Outreach',
+      stage: VALID_STAGES.has(c.stage) ? c.stage : 'Uncontacted',
+      stage_changed_at: cleanTimestamp(c.stageChangedAt, null),
       deal_value_zar: Number(c.dealValueZar) || 0,
       outbound_count: Math.max(0, Math.round(Number(c.outboundCount) || 0)),
       last_outbound_at: cleanTimestamp(c.lastOutboundAt, null),
@@ -952,12 +968,30 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
         continue;
       }
       let r = await upsertTable(base, anonKey, table, rows);
-      // Graceful fallback if contacts extra columns haven't been added via SQL yet
-      if (!r.ok && table === 'contacts' && /secondary_phone|tiktok_handle|facebook_handle|PGRST204|column/i.test(r.error || '')) {
-        const legacyRows = rows.map(({ secondary_phone, tiktok_handle, facebook_handle, ...rest }) => rest);
+      // Graceful fallback if V4 contacts columns or stage/platform check constraints haven't been migrated in Supabase yet
+      if (!r.ok && table === 'contacts' && /PGRST204|column|contacts_stage_check|contacts_platform_check|violates check constraint/i.test(r.error || '')) {
+        const legacyRows = rows.map(
+          ({
+            secondary_phone,
+            tiktok_handle,
+            facebook_handle,
+            location,
+            rating,
+            review_count,
+            business_hours,
+            google_maps_url,
+            review_snippet,
+            stage_changed_at,
+            ...rest
+          }) => ({
+            ...rest,
+            platform: rest.platform === 'Google Maps' ? 'Manual' : rest.platform,
+            stage: rest.stage === 'Uncontacted' ? '1st Outreach' : rest.stage === 'Replied' ? 'Interested' : rest.stage,
+          })
+        );
         r = await upsertTable(base, anonKey, table, legacyRows);
         if (r.ok) {
-          warnings.push('Contacts synced — run the short SQL update in Supabase to also display secondary phone & TikTok/Facebook columns in Table Editor.');
+          warnings.push('Contacts synced — run the short V4 SQL update in Supabase SQL Editor to enable Uncontacted/Replied stages, Google Maps source & Location/Review columns in Table Editor.');
         }
       }
       if (r.ok) {

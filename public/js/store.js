@@ -22,13 +22,6 @@ function countWorkspaceRecords(s) {
 class BosStore {
   constructor() {
     this.state = this.loadLocal();
-    // Run 4-day no-reply check automatically on boot
-    const check = runFourDayFollowUpCheck(this.state);
-    if (check.movedCount > 0) {
-      this.state = check.state;
-      this.persistLocalOnly();
-    }
-
     this.listeners = new Set();
     this.lastToastedSyncError = '';
     this.ui = {
@@ -38,7 +31,9 @@ class BosStore {
       inboxContactId: this.state.contacts[0]?.id || null,
       inboxChannel: 'whatsapp',
       inboxFilter: 'all',
+      outreachStageTab: '1st',
       replyVariation: 0,
+      contactsNicheFilter: 'All',
       pipelineView: 'kanban',
       pipelineSort: 'newest',
       calendarMode: 'month',
@@ -48,7 +43,7 @@ class BosStore {
       financeTab: 'invoices',
       selectedInvoiceId: this.state.invoices[this.state.invoices.length - 1]?.id || null,
       selectedQuoteId: (this.state.quotes || [])[(this.state.quotes || []).length - 1]?.id || null,
-      leadSorterTab: 'screenshots',
+      leadSorterTab: 'csv',
       mobileMenuOpen: false,
       activeTimer: null,
       syncState: this.state.supabase?.lastError ? 'error' : this.state.supabase?.connected ? 'synced' : 'idle',

@@ -181,11 +181,26 @@ function moveContactToStage(contactId, targetStage) {
     return;
   }
 
+  const nowIso = new Date().toISOString();
+  const isOutreachStage = ['1st Outreach', '2nd Outreach', '3rd Outreach'].includes(targetStage);
   store.update((s) => ({
     ...s,
-    contacts: s.contacts.map((c) => (c.id === contactId ? { ...c, stage: targetStage } : c)),
+    contacts: s.contacts.map((c) =>
+      c.id === contactId
+        ? {
+            ...c,
+            stage: targetStage,
+            stageChangedAt: nowIso,
+            lastOutboundAt: isOutreachStage ? nowIso : c.lastOutboundAt,
+            lastInboundAt: targetStage === 'Replied' ? nowIso : c.lastInboundAt,
+            outboundCount: isOutreachStage
+              ? Math.max(c.outboundCount || 0, targetStage === '1st Outreach' ? 1 : targetStage === '2nd Outreach' ? 2 : 3)
+              : c.outboundCount,
+          }
+        : c
+    ),
     automationLog: [
-      { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Manual Pipeline: ${contact.company} moved ${contact.stage} → ${targetStage}.` },
+      { id: `al_${Date.now()}`, timestamp: nowIso, text: `Pipeline: ${contact.company} moved ${contact.stage} → ${targetStage}.` },
       ...(s.automationLog || []),
     ].slice(0, 40),
   }));
@@ -202,19 +217,17 @@ export function renderPipeline() {
   const view = ui.pipelineView || 'kanban';
   const sortBy = ui.pipelineSort || 'newest';
   const stats = computeAnalytics(state);
-  const activeLeadsCount = state.contacts.filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted').length;
+  const dueMap = new Map(stats.dueLeads.map((d) => [d.contact.id, d]));
   const bookedCount = state.contacts.filter((c) => c.stage === 'Booked Meeting').length;
   const offerCount = state.contacts.filter((c) => c.stage === 'Offer').length;
-  const unsentIds = new Set(state.messages.filter((m) => m.status === 'unsent').map((m) => m.contactId));
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
-        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Manual Outreach Pipeline</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Full manual control across stages 1 → 9 (only 4-day silent leads auto-advance with an Unsent draft). Deal value is set at <strong>Offer</strong>.</p>
+        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Manual Outreach Pipeline (11 Stages)</h2>
+        <p class="text-muted text-sm" style="margin:3px 0 0">You control every stage move manually from <strong>Uncontacted</strong> → <strong>Replied</strong> → <strong>Won</strong>. After 4 days in 1st or 2nd Outreach, BOS flags follow-up advice.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
-        <button class="btn btn-sm" id="pipe-check-4day">${icon('clock', 14)} Run 4-Day Check</button>
         <select class="select" id="pipe-sort" style="width:165px;padding:6px 10px;font-size:12.5px">
           <option value="newest" ${sortBy === 'newest' ? 'selected' : ''}>Sort: Newest Saved</option>
           <option value="heat" ${sortBy === 'heat' ? 'selected' : ''}>Sort: Hot Leads First</option>
@@ -222,7 +235,7 @@ export function renderPipeline() {
           <option value="az" ${sortBy === 'az' ? 'selected' : ''}>Sort: Company A–Z</option>
         </select>
         <div class="tabs">
-          <button class="tab-btn ${view === 'kanban' ? 'active' : ''}" data-pipe-view="kanban">Kanban (9 Stages)</button>
+          <button class="tab-btn ${view === 'kanban' ? 'active' : ''}" data-pipe-view="kanban">Kanban (11 Stages)</button>
           <button class="tab-btn ${view === 'list' ? 'active' : ''}" data-pipe-view="list">List View</button>
         </div>
       </div>
@@ -231,28 +244,28 @@ export function renderPipeline() {
     <!-- Top KPI Metric Score Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Active Pipeline Leads</span><span class="badge">Manual 1–7</span></div>
-        <div class="kpi-value">${activeLeadsCount}</div>
+        <div class="kpi-label"><span>Uncontacted Leads</span><span class="badge badge-sky">Ready</span></div>
+        <div class="kpi-value">${stats.uncontactedCount}</div>
         <div class="kpi-meta">${state.contacts.length} total leads in CRM</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Priced Offers & Meetings</span><span class="badge badge-sky">${offerCount + bookedCount} priced</span></div>
-        <div class="kpi-value">${formatZar(stats.offerStageZar)}</div>
-        <div class="kpi-meta">${offerCount} Offer · ${bookedCount} Booked Meetings</div>
+        <div class="kpi-label"><span>Due for Follow-Up (4d+)</span><span class="badge badge-amber">Advice</span></div>
+        <div class="kpi-value">${stats.dueTotalCount}</div>
+        <div class="kpi-meta">${stats.due2ndCount} need 2nd · ${stats.due3rdCount} need 3rd</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Won Deals Value (ZAR)</span><span class="badge badge-brand">${stats.wonCount} won</span></div>
-        <div class="kpi-value">${formatZar(stats.wonRevenueZar)}</div>
-        <div class="kpi-meta">Close / win rate: <strong class="mono">${stats.winRatePct}%</strong></div>
+        <div class="kpi-label"><span>Replied & Progressed</span><span class="badge badge-brand">${stats.manualReplyRatePct}%</span></div>
+        <div class="kpi-value">${stats.repliedCount}</div>
+        <div class="kpi-meta">${offerCount} Offer · ${bookedCount} Booked · ${stats.wonCount} Won</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>4-Day Unsent Follow-Ups</span><span class="badge badge-amber">Action</span></div>
-        <div class="kpi-value">${stats.unsentCount}</div>
-        <div class="kpi-meta">Ready to copy & mark Sent</div>
+        <div class="kpi-label"><span>Priced Offers & Won</span><span class="badge badge-brand">ZAR</span></div>
+        <div class="kpi-value">${formatZar(stats.offerStageZar + stats.wonRevenueZar)}</div>
+        <div class="kpi-meta">Win rate: <strong class="mono">${stats.winRatePct}%</strong></div>
       </div>
     </div>
 
-    <!-- Ordered 1→9 Stage Jump Stepper -->
+    <!-- Ordered 1→11 Stage Jump Stepper -->
     <div class="stage-stepper">
       ${PIPELINE_STAGES.map((stage, idx) => {
         const count = state.contacts.filter((c) => c.stage === stage).length;
@@ -269,10 +282,10 @@ export function renderPipeline() {
     ${!state.contacts.length ? `
       <div class="card" style="text-align:center;padding:42px 20px">
         <h3 style="margin:0 0 6px;font-size:17px">Your Pipeline Is Clean & Ready</h3>
-        <p class="text-muted text-sm" style="margin:0 auto 16px;max-width:430px">Add contacts manually or import TikTok/Facebook business profile screenshots via Lead Sorter Agent to begin.</p>
+        <p class="text-muted text-sm" style="margin:0 auto 16px;max-width:430px">Import a Google Maps scraper CSV in Lead Sorter or add contacts manually to populate Uncontacted leads.</p>
         <div class="flex justify-center gap-2" style="justify-content:center">
-          <button class="btn btn-primary" data-go="contacts">${icon('plus')} Add First Lead</button>
-          <button class="btn" data-go="lead-sorter">${icon('sparkles')} Lead Sorter Agent</button>
+          <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Import Google Maps CSV</button>
+          <button class="btn" data-go="contacts">${icon('plus')} Add First Lead</button>
         </div>
       </div>
     ` : view === 'kanban' ? `
@@ -292,43 +305,49 @@ export function renderPipeline() {
                     <span class="badge ${stageBadgeClass(stage)} mono" style="font-size:10.5px">${cards.length}</span>
                   </div>
                   <div class="mono text-xs text-muted" style="margin-top:4px">
-                    ${priced ? formatZar(colSum) : 'Value set at Offer stage'}
+                    ${priced ? formatZar(colSum) : stage === 'Uncontacted' ? 'Ready for 1st Outreach' : 'Manual progression'}
                   </div>
                 </div>
               </div>
               <div class="kanban-col-body" data-drop-stage="${esc(stage)}">
                 ${cards.map((c) => {
-                  const hasUnsent = unsentIds.has(c.id);
-                  const dSince = c.lastOutboundAt && (!c.lastInboundAt || c.lastInboundAt < c.lastOutboundAt) ? daysSince(c.lastOutboundAt) : null;
+                  const due = dueMap.get(c.id);
+                  const dSince = daysSince(c.stageChangedAt || c.lastOutboundAt || c.saveDate);
                   return `
                     <div class="kanban-card" draggable="true" data-drag-contact="${esc(c.id)}">
                       <div class="flex items-center justify-between gap-2">
                         <span class="font-semibold text-sm truncate">${esc(c.company)}</span>
-                        ${hasUnsent ? `<span class="badge badge-amber" style="font-size:10px">UNSENT</span>` : `<span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}" style="font-size:10px">${esc(c.heatScore || 'Warm')}</span>`}
+                        ${due
+                          ? `<span class="badge badge-amber" style="font-size:9.5px">⏰ ${due.daysInStage}d Due</span>`
+                          : `<span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}" style="font-size:10px">${esc(c.heatScore || 'Warm')}</span>`}
                       </div>
-                      <div class="text-xs text-muted" style="margin-top:3px">${esc(c.name)} · ${esc(c.industry)}</div>
+                      <div class="text-xs text-muted truncate" style="margin-top:3px">
+                        ${esc(c.industry)}${c.location ? ` · ${esc(c.location.split(',')[0])}` : ''}
+                      </div>
 
-                      <div class="flex items-center justify-between mt-3" style="margin-top:9px">
+                      <div class="flex items-center justify-between mt-3" style="margin-top:8px">
                         ${priced || c.dealValueZar > 0 ? `
                           <button class="btn btn-xs" data-edit-offer="${esc(c.id)}">
                             <span class="mono font-bold" style="color:var(--sage)">${c.dealValueZar > 0 ? formatZar(c.dealValueZar) : 'Set R Offer'}</span> ✎
                           </button>
+                        ` : due ? `
+                          <span class="text-xs font-semibold" style="color:var(--amber)">Time for ${esc(due.nextStage)}</span>
                         ` : `
-                          <span class="text-xs text-muted">${dSince !== null ? `${dSince}d silent` : 'Value TBD (Offer)'}</span>
+                          <span class="text-xs text-muted">${c.rating > 0 ? `★ ${c.rating.toFixed(1)} (${c.reviewCount || 0})` : dSince !== null ? `${dSince}d in stage` : 'Ready'}</span>
                         `}
-                        <span class="text-xs text-muted">${esc(c.platform)}${c.followers ? ` · ${formatCompact(c.followers)}` : ''}</span>
+                        <span class="text-xs text-muted">${esc(c.platform)}</span>
                       </div>
 
                       <div class="flex items-center justify-between gap-2 mt-3" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border)">
                         <div class="flex gap-2">
-                          <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">${hasUnsent ? 'Send Draft' : 'Outreach'}</button>
+                          <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">${due ? 'Prep Follow-Up' : 'Prep Msg'}</button>
                           <button class="btn btn-xs btn-ghost" data-del-lead="${esc(c.id)}" title="Delete Lead" style="color:var(--red)">✕</button>
                         </div>
                         ${nextStage ? `
                           <button class="btn btn-xs btn-primary" data-advance-id="${esc(c.id)}" data-advance-to="${esc(nextStage)}">
-                            ${nextStage === 'Offer' ? 'Make Offer →' : `${esc(nextStage.split(' ')[0])} →`}
+                            ${nextStage === 'Offer' ? 'Offer →' : `${esc(nextStage.split(' ')[0])} →`}
                           </button>
-                        ` : `<span class="text-xs text-muted">${c.outboundCount || 0} sent</span>`}
+                        ` : `<span class="text-xs text-muted">${esc(c.stage)}</span>`}
                       </div>
                     </div>
                   `;
@@ -344,10 +363,10 @@ export function renderPipeline() {
           <thead>
             <tr>
               <th>#</th>
-              <th>Company & Contact</th>
-              <th>Platform</th>
-              <th>Sent Msgs</th>
-              <th>Manual Stage (1→9)</th>
+              <th>Company & Niche</th>
+              <th>Location & Rating</th>
+              <th>Follow-Up Status</th>
+              <th>Manual Stage (1→11)</th>
               <th>Offer Value (ZAR)</th>
               <th>Actions</th>
             </tr>
@@ -356,17 +375,23 @@ export function renderPipeline() {
             ${sortStageCards(state.contacts, sortBy).map((c) => {
               const stageNum = PIPELINE_STAGES.indexOf(c.stage) + 1;
               const priced = isStagePriced(c.stage);
+              const due = dueMap.get(c.id);
               return `
                 <tr>
                   <td class="mono text-xs text-muted">${stageNum}</td>
                   <td>
-                    <div class="font-semibold">${esc(c.company)} ${unsentIds.has(c.id) ? '<span class="badge badge-amber" style="font-size:10px">UNSENT</span>' : ''}</div>
-                    <div class="text-xs text-muted">${esc(c.name)} · ${esc(c.industry)}</div>
+                    <div class="font-semibold">${esc(c.company)}</div>
+                    <div class="text-xs text-muted">${esc(c.industry)} · ${esc(c.platform)}</div>
                   </td>
-                  <td><span class="badge ${c.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(c.platform)}</span></td>
-                  <td class="mono text-xs">${c.outboundCount || 0}</td>
                   <td>
-                    <select class="select" data-quick-stage="${esc(c.id)}" style="width:175px;padding:5px 8px;font-size:12px">
+                    <div class="text-xs">${esc(c.location || '—')}</div>
+                    <div class="mono text-xs text-muted">${c.rating > 0 ? `★ ${c.rating.toFixed(1)} (${c.reviewCount || 0})` : ''}</div>
+                  </td>
+                  <td>
+                    ${due ? `<span class="badge badge-amber">⏰ ${esc(due.adviceText)}</span>` : `<span class="text-xs text-muted">On track</span>`}
+                  </td>
+                  <td>
+                    <select class="select" data-quick-stage="${esc(c.id)}" style="width:180px;padding:5px 8px;font-size:12px">
                       ${PIPELINE_STAGES.map((st, idx) => `<option value="${esc(st)}" ${c.stage === st ? 'selected' : ''}>${idx + 1}. ${esc(st)}</option>`).join('')}
                     </select>
                   </td>
@@ -379,7 +404,7 @@ export function renderPipeline() {
                   </td>
                   <td>
                     <div class="flex gap-2">
-                      <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Outreach Desk</button>
+                      <button class="btn btn-xs" data-pipe-inbox="${esc(c.id)}">Prep Msg</button>
                       <button class="btn btn-xs btn-danger" data-del-lead="${esc(c.id)}">Delete</button>
                     </div>
                   </td>
@@ -396,16 +421,6 @@ export function renderPipeline() {
 export function bindPipeline(root) {
   root.querySelectorAll('[data-go]').forEach((btn) => {
     btn.addEventListener('click', () => store.navigate(btn.getAttribute('data-go')));
-  });
-
-  root.querySelector('#pipe-check-4day')?.addEventListener('click', () => {
-    const res = runFourDayFollowUpCheck(store.state);
-    if (res.movedCount > 0) {
-      store.update(res.state);
-      showToast(`${res.movedCount} silent lead(s) moved & UNSENT follow-ups prepared!`);
-    } else {
-      showToast('No leads have exceeded 4 days without a reply.');
-    }
   });
 
   root.querySelectorAll('[data-pipe-view]').forEach((btn) => {
@@ -426,7 +441,10 @@ export function bindPipeline(root) {
   root.querySelectorAll('[data-pipe-inbox]').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      store.navigate('inbox', { inboxContactId: btn.getAttribute('data-pipe-inbox') });
+      const id = btn.getAttribute('data-pipe-inbox');
+      const c = store.state.contacts.find((x) => x.id === id);
+      const tab = c?.stage === '1st Outreach' ? '2nd' : c?.stage === '2nd Outreach' ? '3rd' : c?.stage === 'Replied' ? 'reply' : '1st';
+      store.navigate('inbox', { inboxContactId: id, outreachStageTab: tab });
     });
   });
 
@@ -435,13 +453,16 @@ export function bindPipeline(root) {
       e.stopPropagation();
       const id = btn.getAttribute('data-del-lead');
       const c = store.state.contacts.find((x) => x.id === id);
-      store.update((s) => ({
-        ...s,
-        contacts: s.contacts.filter((x) => x.id !== id),
-        messages: s.messages.filter((m) => m.contactId !== id),
-        meetings: s.meetings.filter((mt) => mt.contactId !== id),
-      }));
-      showToast(`Deleted ${c?.company || 'lead'} (syncing to Supabase)`);
+      store.update(
+        (s) => ({
+          ...s,
+          contacts: s.contacts.filter((x) => x.id !== id),
+          messages: s.messages.filter((m) => m.contactId !== id),
+          meetings: s.meetings.filter((mt) => mt.contactId !== id),
+        }),
+        { immediate: true }
+      );
+      showToast(`Deleted ${c?.company || 'lead'} & synced to Supabase`);
     });
   });
 

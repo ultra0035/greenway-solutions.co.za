@@ -36,27 +36,38 @@ create table if not exists public.company_settings (
 
 insert into public.company_settings (id) values ('default') on conflict (id) do nothing;
 
--- ---------- 2. Contacts & Manual 9-Stage Sales Pipeline ----------
+-- ---------- 2. Contacts & Manual 11-Stage Sales Pipeline ----------
 create table if not exists public.contacts (
   id uuid primary key default gen_random_uuid(),
   name text not null,
   company text not null,
   industry text not null default 'General',
   phone text not null default '',
+  secondary_phone text not null default '',
   email text not null default '',
   website text not null default '',
-  platform text not null default 'Manual' check (platform in ('TikTok', 'Facebook', 'Manual')),
+  platform text not null default 'Google Maps' check (platform in ('Google Maps', 'TikTok', 'Facebook', 'Manual')),
   handle text not null default '',
+  tiktok_handle text not null default '',
+  facebook_handle text not null default '',
+  location text not null default '',
+  rating numeric(3,1) not null default 0,
+  review_count integer not null default 0,
+  business_hours text not null default '',
+  google_maps_url text not null default '',
+  review_snippet text not null default '',
   likes integer not null default 0,
   followers integer not null default 0,
   extracted_info text not null default '',
   opportunity_flags text[] not null default '{}',
   heat_score text not null default 'Warm' check (heat_score in ('Hot', 'Warm', 'Cold')),
   save_date date not null default current_date,
-  stage text not null default '1st Outreach' check (stage in (
+  stage text not null default 'Uncontacted' check (stage in (
+    'Uncontacted',
     '1st Outreach',
     '2nd Outreach',
     '3rd Outreach',
+    'Replied',
     'Call',
     'Interested',
     'Offer',
@@ -64,6 +75,7 @@ create table if not exists public.contacts (
     'Won',
     'Lost / Ghosted'
   )),
+  stage_changed_at timestamptz,
   -- Deal value is strictly captured starting at Offer stage (0 before Offer)
   deal_value_zar numeric(12,2) not null default 0,
   outbound_count integer not null default 0,
@@ -73,6 +85,25 @@ create table if not exists public.contacts (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- Safe live-upgrade statements for existing databases
+alter table public.contacts add column if not exists secondary_phone text not null default '';
+alter table public.contacts add column if not exists tiktok_handle text not null default '';
+alter table public.contacts add column if not exists facebook_handle text not null default '';
+alter table public.contacts add column if not exists location text not null default '';
+alter table public.contacts add column if not exists rating numeric(3,1) not null default 0;
+alter table public.contacts add column if not exists review_count integer not null default 0;
+alter table public.contacts add column if not exists business_hours text not null default '';
+alter table public.contacts add column if not exists google_maps_url text not null default '';
+alter table public.contacts add column if not exists review_snippet text not null default '';
+alter table public.contacts add column if not exists stage_changed_at timestamptz;
+alter table public.contacts drop constraint if exists contacts_platform_check;
+alter table public.contacts add constraint contacts_platform_check check (platform in ('Google Maps', 'TikTok', 'Facebook', 'Manual'));
+alter table public.contacts drop constraint if exists contacts_stage_check;
+alter table public.contacts add constraint contacts_stage_check check (stage in (
+  'Uncontacted','1st Outreach','2nd Outreach','3rd Outreach','Replied',
+  'Call','Interested','Offer','Booked Meeting','Won','Lost / Ghosted'
+));
 
 create index if not exists idx_contacts_stage on public.contacts(stage);
 create index if not exists idx_contacts_save_date on public.contacts(save_date desc);

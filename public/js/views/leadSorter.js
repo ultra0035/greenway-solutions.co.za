@@ -1,15 +1,18 @@
-// Lead Sorter Agent — Real OpenAI GPT Vision Batch OCR for TikTok / Facebook Business Profile Screenshots
-// Compresses screenshots client-side via Canvas -> sends batches to POST /api/agent/sort-leads (OpenAI GPT Vision)
-// Deduplicates against Contacts, scores leads (Hot/Warm/Cold + No Website flags), and saves with Save Date.
+// Lead Sorter Agent — V4: Google Maps CSV Importer (Instant Rich Extraction) + OpenAI GPT Vision Screenshots
+// Replaces Profile URL Intake with direct Google Maps scraper CSV upload (Location, Rating, Reviews, Hours,
+// Website / Google Ads / DIY Site flags, Review Quotes, Deduplication, Optional Niche/City Override & Optional GPT Polish).
 
 import { esc, formatCompact, todayIso } from '../data.js';
-import { extractLeadsFromBatch, findDuplicateContact, scoreLead } from '../engine.js';
+import { extractLeadsFromBatch, findDuplicateContact, parseGoogleMapsCsv, scoreLead } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, showToast, openModal } from '../store.js';
 
 let isExtracting = false;
+let isPolishingCsv = false;
 let extractProgress = { done: 0, total: 0, modeLabel: 'OpenAI GPT Vision' };
 let lastGptWarning = '';
+let csvNicheOverride = '';
+let csvCityOverride = '';
 
 function compressScreenshotToDataUrl(file, maxDim = 1024, quality = 0.82) {
   return new Promise((resolve) => {
@@ -48,6 +51,78 @@ function cleanCompanyHint(filename) {
   return base.replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
+function handleCsvUpload(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = String(reader.result || '');
+      const existingPlusQueue = [...(store.state.contacts || []), ...(store.state.leadSorterQueue || [])];
+      const parsed = parseGoogleMapsCsv(text, {
+        nicheOverride: csvNicheOverride,
+        cityOverride: csvCityOverride,
+        existingContacts: existingPlusQueue,
+      });
+      if (!parsed.length) {
+        showToast('No business rows detected in that CSV file — verify the file has rows.', true);
+        return;
+      }
+      const clean = parsed.filter((l) => !l.isDuplicate).length;
+      const dups = parsed.length - clean;
+      store.update((s) => ({
+        ...s,
+        leadSorterQueue: [...parsed, ...(s.leadSorterQueue || [])],
+      }));
+      showToast(`Imported ${parsed.length} leads from CSV (${clean} clean, ${dups} duplicate${dups === 1 ? '' : 's'} flagged)!`);
+    } catch (err) {
+      showToast(`CSV parse error: ${err.message}`, true);
+    }
+  };
+  reader.readAsText(file);
+}
+
+async function runGptPolishSelected() {
+  const queue = store.state.leadSorterQueue || [];
+  const targets = queue.filter((q) => q.selected && !q.isDuplicate).slice(0, 20);
+  if (!targets.length) {
+    showToast('Select at least 1 clean lead to polish with GPT.');
+    return;
+  }
+  isPolishingCsv = true;
+  lastGptWarning = '';
+  store.emit();
+
+  try {
+    const res = await fetch('/api/agent/sort-leads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'polish-csv', leads: targets }),
+    });
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && Array.isArray(payload.hooks) && payload.hooks.length) {
+      const hookMap = new Map(payload.hooks.map((h) => [h.id, h.extractedInfo]));
+      store.update((s) => ({
+        ...s,
+        leadSorterQueue: (s.leadSorterQueue || []).map((q) =>
+          hookMap.has(q.id)
+            ? { ...q, extractedInfo: String(hookMap.get(q.id)).trim(), extractedBy: `CSV + GPT (${payload.model || 'gpt-4o-mini'})` }
+            : q
+        ),
+      }));
+      showToast(`OpenAI GPT polished personalized hooks for ${hookMap.size} lead(s)!`);
+    } else {
+      lastGptWarning = payload.error || 'Could not polish hooks with GPT (check OPENAI_API_KEY in Vercel).';
+      showToast(lastGptWarning, true);
+    }
+  } catch (err) {
+    lastGptWarning = `GPT polish failed: ${err.message}`;
+    showToast(lastGptWarning, true);
+  } finally {
+    isPolishingCsv = false;
+    store.emit();
+  }
+}
+
 async function runGptVisionBatch(files) {
   if (!files.length) return;
   isExtracting = true;
@@ -55,10 +130,10 @@ async function runGptVisionBatch(files) {
   extractProgress = { done: 0, total: files.length, modeLabel: 'Compressing & sending to OpenAI GPT Vision' };
   store.emit();
 
-  const existingPlusBatch = [...(store.state.contacts || [])];
+  const existingPlusBatch = [...(store.state.contacts || []), ...(store.state.leadSorterQueue || [])];
   const collected = [];
   const saveDate = todayIso();
-  const batchSize = 3; // 3 screenshots per parallel Vercel invocation (fast & safely under 4.5MB body limit)
+  const batchSize = 3;
 
   for (let i = 0; i < files.length; i += batchSize) {
     const slice = files.slice(i, i + batchSize);
@@ -98,6 +173,7 @@ async function runGptVisionBatch(files) {
                 ...scored,
                 previewDataUrl: (i + idx) < 24 ? src.dataUrl : null,
                 saveDate,
+                stage: 'Uncontacted',
                 dealValueZar: 0,
                 isDuplicate: Boolean(dup),
                 duplicateOfId: dup ? dup.id : null,
@@ -107,13 +183,12 @@ async function runGptVisionBatch(files) {
               collected.push(item);
               existingPlusBatch.push(item);
             } else {
-              // Individual image error fallback — still stage screenshot for manual edit
               const fallback = extractLeadsFromBatch(
                 [{ fileName: src.fileName, customFileHint: src.customFileHint || src.fileName, previewDataUrl: src.dataUrl }],
                 existingPlusBatch,
                 i + idx
               )[0];
-              fallback.extractedInfo = `GPT Vision note: ${entry.error || 'Could not read image'} — click Inspect / Edit.`;
+              fallback.extractedInfo = `GPT Vision note: ${entry.error || 'Could not read image'} — click Edit.`;
               collected.push(fallback);
             }
           });
@@ -128,7 +203,6 @@ async function runGptVisionBatch(files) {
     }
 
     if (!handledByGpt) {
-      // Graceful fallback when OPENAI_API_KEY is not configured yet
       const fallbackBatch = extractLeadsFromBatch(
         prepared.map((p, idx) => ({
           fileName: p.fileName,
@@ -165,119 +239,136 @@ async function runGptVisionBatch(files) {
 export function renderLeadSorter() {
   const queue = store.state.leadSorterQueue || [];
   const contacts = store.state.contacts || [];
-  const tab = store.ui.leadSorterTab || 'screenshots';
+  const tab = store.ui.leadSorterTab === 'screenshots' ? 'screenshots' : 'csv';
   const cleanCount = queue.filter((q) => !q.isDuplicate).length;
   const dupCount = queue.filter((q) => q.isDuplicate).length;
   const hotCount = queue.filter((q) => q.heatScore === 'Hot').length;
   const selectedCount = queue.filter((q) => q.selected).length;
-  const noWebQueue = queue.filter((q) => !q.website).length;
-  const ttSaved = contacts.filter((c) => c.platform === 'TikTok').length;
-  const fbSaved = contacts.filter((c) => c.platform === 'Facebook').length;
+  const noWebOrAds = queue.filter((q) => !q.website || (q.opportunityFlags || []).includes('Running Google Ads')).length;
+  const gmSaved = contacts.filter((c) => c.platform === 'Google Maps').length;
+  const socialSaved = contacts.filter((c) => c.platform === 'TikTok' || c.platform === 'Facebook').length;
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
-        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Lead Sorter Agent (OpenAI GPT Vision)</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Drop up to 100 TikTok & Facebook business profile screenshots — GPT Vision extracts every field, flags duplicates & saves with Save Date.</p>
+        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Lead Sorter Agent</h2>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Import Google Maps scraper CSVs (with Location, Reviews, Ratings & Hooks) or drop TikTok/Facebook screenshots — saves straight to <strong>Uncontacted</strong>.</p>
       </div>
       <div class="tabs">
-        <button class="tab-btn ${tab === 'screenshots' ? 'active' : ''}" data-ls-tab="screenshots">GPT Vision Screenshots (100+)</button>
-        <button class="tab-btn ${tab === 'scraper' ? 'active' : ''}" data-ls-tab="scraper">Profile URL Intake</button>
+        <button class="tab-btn ${tab === 'csv' ? 'active' : ''}" data-ls-tab="csv">Google Maps CSV Import</button>
+        <button class="tab-btn ${tab === 'screenshots' ? 'active' : ''}" data-ls-tab="screenshots">Screenshots (TikTok / FB)</button>
       </div>
     </div>
 
     <!-- Top KPI Metric Score Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Staged in Queue</span><span class="badge badge-brand">${cleanCount} clean</span></div>
+        <div class="kpi-label"><span>Staged in Queue</span><span class="badge badge-sky">${selectedCount} selected</span></div>
         <div class="kpi-value">${queue.length}</div>
-        <div class="kpi-meta">${dupCount} duplicate(s) auto-flagged</div>
+        <div class="kpi-meta">${cleanCount} clean · ${dupCount} duplicates flagged</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Hot Opportunities</span><span class="badge badge-amber">High Signal</span></div>
+        <div class="kpi-label"><span>Hot Leads Spotted</span><span class="badge badge-brand">Priority</span></div>
         <div class="kpi-value">${hotCount}</div>
-        <div class="kpi-meta">${noWebQueue} without a website in queue</div>
+        <div class="kpi-meta">High intent (Ads / No Site / High Reviews)</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Total Saved Contacts</span><span class="badge badge-sky">CRM</span></div>
-        <div class="kpi-value">${contacts.length}</div>
-        <div class="kpi-meta">${ttSaved} TikTok · ${fbSaved} Facebook</div>
+        <div class="kpi-label"><span>No-Web / Ads Targets</span><span class="badge badge-amber">High Value</span></div>
+        <div class="kpi-value">${noWebOrAds}</div>
+        <div class="kpi-meta">Missing website or paying for Google Ads</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Vision AI Engine</span><span class="badge badge-brand">OpenAI GPT</span></div>
-        <div class="kpi-value" style="font-size:19px">GPT Vision</div>
-        <div class="kpi-meta">Reads screenshots via /api/agent/sort-leads</div>
+        <div class="kpi-label"><span>Saved CRM Leads</span><span class="badge">${contacts.length} total</span></div>
+        <div class="kpi-value">${gmSaved} <span class="text-muted" style="font-size:13px">Maps</span> / ${socialSaved} <span class="text-muted" style="font-size:13px">Social</span></div>
+        <div class="kpi-meta">Auto-deduplicated on every import</div>
       </div>
     </div>
 
     ${lastGptWarning ? `
-      <div class="card card-tight mb-4" style="background:var(--amber-soft);border-color:rgba(245,158,11,0.38)">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div class="text-xs">
-            <strong style="color:var(--amber)">OpenAI GPT Setup Needed:</strong> ${esc(lastGptWarning)}
-          </div>
-          <button class="btn btn-xs" data-go="settings">View Setup in Settings →</button>
-        </div>
+      <div class="card card-tight mb-4" style="border-color:var(--amber);background:var(--amber-soft)">
+        <div class="text-sm font-semibold" style="color:var(--amber)">OpenAI GPT Status</div>
+        <div class="text-xs mt-2">${esc(lastGptWarning)}</div>
       </div>
     ` : ''}
 
-    ${tab === 'screenshots' ? `
+    ${tab === 'csv' ? `
       <div class="card mb-4">
-        <div class="dropzone" id="ls-dropzone">
-          <input type="file" id="ls-file-input" accept="image/*" multiple style="display:none" />
-          <div style="display:inline-flex;padding:11px;border-radius:12px;background:var(--brand-soft);color:var(--brand);margin-bottom:10px">
-            ${icon('upload', 22)}
+        <div class="card-header flex-wrap">
+          <div>
+            <h3 class="card-title">Google Maps Scraper CSV Import</h3>
+            <p class="card-subtitle">Supports Instant Data Scraper Google Maps CSVs (e.g. <code>google_(1).csv</code>) and standard business CSV exports. Instant free local parsing + auto-dedupe.</p>
           </div>
-          <div style="font-size:15.5px;font-weight:700">Drop TikTok / Facebook Business Profile Screenshots Here</div>
-          <p class="text-muted text-sm" style="margin:5px auto 14px;max-width:580px">
-            Upload 1 to 100+ screenshots at once. Screenshots are auto-compressed and analyzed by <strong>OpenAI GPT Vision</strong> to extract Name, Company, Industry, Phone, Email, Website, Likes, Followers & key signals.
-          </p>
-          <div class="flex items-center justify-center flex-wrap gap-2">
-            <button type="button" class="btn btn-primary" id="ls-choose-files">${icon('upload')} Select Screenshots for GPT Vision</button>
+          <span class="badge badge-brand">Extracts Location · Rating · Reviews · Hooks</span>
+        </div>
+
+        <div class="form-grid mb-3">
+          <div class="field">
+            <label>Optional Niche / Industry Override (keeps Niche Stats clean)</label>
+            <input class="input" id="ls-csv-niche" value="${esc(csvNicheOverride)}" placeholder="e.g. Plumber, Laundromat, Dog Groomer (leave blank to auto-detect)" />
+          </div>
+          <div class="field">
+            <label>Optional City / Area Tag</label>
+            <input class="input" id="ls-csv-city" value="${esc(csvCityOverride)}" placeholder="e.g. Sandton, Randburg, Cape Town (optional)" />
           </div>
         </div>
 
-        ${isExtracting ? `
-          <div class="mt-4" style="padding:12px 14px;border-radius:10px;background:var(--brand-soft);border:1px solid var(--brand-border)">
-            <div class="flex items-center justify-between text-sm font-semibold mb-2">
-              <span>⚡ ${esc(extractProgress.modeLabel)}...</span>
-              <span class="mono">${extractProgress.done} / ${extractProgress.total}</span>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill" style="width:${extractProgress.total ? Math.round((extractProgress.done / extractProgress.total) * 100) : 0}%"></div>
-            </div>
+        <div class="dropzone" id="ls-csv-dropzone">
+          <div style="width:48px;height:48px;border-radius:12px;margin:0 auto 12px;display:grid;place-items:center;background:var(--brand-soft);border:1px solid var(--brand-border);color:var(--brand)">
+            ${icon('upload', 22)}
           </div>
-        ` : ''}
+          <div style="font-size:15.5px;font-weight:700">Drop your Google Maps Scraper <code>.csv</code> file here</div>
+          <div class="text-muted text-sm mt-2">
+            Automatically parses Business Name, Niche, Street Address/Location, Star Rating, Review Count, Opening Hours, SA Phone (+27), Website, Google Ads links &amp; real Customer Review Quotes.
+          </div>
+          <div class="flex justify-center gap-2 mt-4 flex-wrap" style="justify-content:center">
+            <button class="btn btn-primary" id="ls-csv-pick-btn">${icon('upload')} Select Google Maps CSV File</button>
+          </div>
+          <input type="file" id="ls-csv-input" accept=".csv,text/csv" style="display:none" />
+        </div>
       </div>
     ` : `
       <div class="card mb-4">
-        <div class="card-header">
-          <div>
-            <h3 class="card-title">TikTok / Facebook Business Profile URL Intake</h3>
-            <p class="card-subtitle">Paste one profile URL or handle per line to stage into the review table below.</p>
+        <div class="dropzone" id="ls-dropzone">
+          <div style="width:48px;height:48px;border-radius:12px;margin:0 auto 12px;display:grid;place-items:center;background:var(--brand-soft);border:1px solid var(--brand-border);color:var(--brand)">
+            ${icon('sparkles', 22)}
           </div>
+          <div style="font-size:15.5px;font-weight:700">Drop TikTok, Facebook or Google Maps profile screenshots here</div>
+          <div class="text-muted text-sm mt-2">
+            OpenAI GPT Vision extracts Business Name, Niche, Phone, Email, Website, Location, Rating, Reviews, Followers &amp; Likes automatically.
+          </div>
+          <div class="flex justify-center gap-2 mt-4 flex-wrap" style="justify-content:center">
+            <button class="btn btn-primary" id="ls-pick-files" ${isExtracting ? 'disabled' : ''}>${icon('upload')} ${isExtracting ? 'GPT Vision Extracting...' : 'Select Screenshots (PNG/JPG)'}</button>
+          </div>
+          <input type="file" id="ls-file-input" accept="image/*" multiple style="display:none" />
         </div>
-        <textarea class="textarea" id="ls-url-textarea" placeholder="https://www.tiktok.com/@business_handle&#10;https://www.facebook.com/BusinessPage"></textarea>
-        <div class="flex justify-between items-center mt-3">
-          <span class="text-xs text-muted">Supports TikTok & Facebook business profiles.</span>
-          <button class="btn btn-primary" id="ls-run-urls">${icon('sparkles')} Stage Profile URLs</button>
-        </div>
+
+        ${isExtracting ? `
+          <div class="mt-4">
+            <div class="flex justify-between text-xs mb-2">
+              <span class="font-semibold">${esc(extractProgress.modeLabel)}...</span>
+              <span class="mono">${extractProgress.done} / ${extractProgress.total}</span>
+            </div>
+            <div class="progress-track"><div class="progress-fill" style="width:${Math.round((extractProgress.done / Math.max(1, extractProgress.total)) * 100)}%"></div></div>
+          </div>
+        ` : ''}
       </div>
     `}
 
+    <!-- Extracted Review & Approval Table -->
     <div class="card">
       <div class="card-header flex-wrap">
-        <div class="flex items-center gap-2 flex-wrap">
-          <h3 class="card-title">Staged Review Queue</h3>
-          <span class="badge">${queue.length} extracted</span>
-          <span class="badge badge-brand">${cleanCount} clean</span>
-          ${hotCount ? `<span class="badge badge-amber">${hotCount} Hot</span>` : ''}
-          ${dupCount ? `<span class="badge badge-red">${dupCount} duplicates flagged</span>` : ''}
+        <div>
+          <h3 class="card-title">Extracted Lead Queue (${queue.length})</h3>
+          <p class="card-subtitle">
+            Review scraped Location, Reviews &amp; Opportunity Flags before saving to Contacts CRM as <strong>Uncontacted</strong>.
+          </p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
+          <button class="btn btn-sm" id="ls-select-clean" ${queue.length ? '' : 'disabled'}>Select Clean (${cleanCount})</button>
+          <button class="btn btn-sm" id="ls-polish-gpt" ${selectedCount && !isPolishingCsv ? '' : 'disabled'}>${icon('sparkles', 13)} ${isPolishingCsv ? 'GPT Polishing...' : 'Ask GPT to Polish Hooks'}</button>
           <button class="btn btn-sm" id="ls-clear-queue" ${queue.length ? '' : 'disabled'}>Clear Queue</button>
           <button class="btn btn-primary btn-sm" id="ls-approve-selected" ${selectedCount ? '' : 'disabled'}>
-            ${icon('check')} Approve & Save (${selectedCount}) to Contacts
+            ${icon('check')} Save Selected as Uncontacted (${selectedCount})
           </button>
         </div>
       </div>
@@ -287,55 +378,62 @@ export function renderLeadSorter() {
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width:36px"><input type="checkbox" id="ls-toggle-all" ${selectedCount === queue.length ? 'checked' : ''} /></th>
-                <th>Business & Contact</th>
-                <th>Platform</th>
-                <th>Industry</th>
-                <th>Phone & Email</th>
-                <th>Website</th>
-                <th>Followers / Likes</th>
-                <th>Lead Intel & Flags</th>
-                <th>Save Date</th>
-                <th>Action</th>
+                <th style="width:36px"><input type="checkbox" id="ls-toggle-all" ${selectedCount === queue.length && queue.length ? 'checked' : ''} /></th>
+                <th>Business & Niche</th>
+                <th>Location & Hours</th>
+                <th>Rating & Reviews</th>
+                <th>Phone & Website</th>
+                <th>Interesting Hooks & Review</th>
+                <th>Status</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${queue.map((lead) => `
+              ${queue.slice(0, 150).map((lead) => `
                 <tr style="${lead.isDuplicate ? 'opacity:0.65' : ''}">
-                  <td><input type="checkbox" class="ls-row-check" data-id="${esc(lead.id)}" ${lead.selected ? 'checked' : ''} /></td>
+                  <td><input type="checkbox" data-ls-check="${esc(lead.id)}" ${lead.selected ? 'checked' : ''} /></td>
                   <td>
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <span class="font-semibold">${esc(lead.company)}</span>
-                      <span class="badge ${lead.heatScore === 'Hot' ? 'badge-brand' : lead.heatScore === 'Warm' ? 'badge-amber' : ''}">${lead.heatScore}</span>
-                      ${lead.extractedBy ? `<span class="badge badge-sky" style="font-size:10px">GPT</span>` : ''}
-                      ${lead.isDuplicate ? `<span class="badge badge-red">Duplicate</span>` : ''}
-                    </div>
-                    <div class="text-xs text-muted">${esc(lead.name || 'No owner name')} ${lead.handle ? `· ${esc(lead.handle)}` : ''}</div>
+                    <div class="font-semibold">${esc(lead.company)}</div>
+                    <div class="text-xs text-muted">${esc(lead.industry)} · <span class="badge ${lead.platform === 'Google Maps' ? 'badge-brand' : 'badge-sky'}" style="font-size:10px;padding:1px 6px">${esc(lead.platform)}</span></div>
                   </td>
-                  <td><span class="badge ${lead.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(lead.platform)}</span></td>
-                  <td class="text-sm">${esc(lead.industry)}</td>
+                  <td>
+                    <div class="text-xs">${esc(lead.location || '—')}</div>
+                    ${lead.businessHours ? `<div class="text-xs text-muted">${esc(lead.businessHours)}</div>` : ''}
+                  </td>
+                  <td>
+                    ${lead.rating > 0
+                      ? `<div class="mono text-xs font-bold" style="color:var(--amber)">★ ${lead.rating.toFixed(1)} <span class="text-muted" style="font-weight:500">(${lead.reviewCount || 0})</span></div>`
+                      : lead.followers > 0
+                        ? `<div class="mono text-xs">${formatCompact(lead.followers)} fol</div>`
+                        : `<span class="text-xs text-muted">No rating</span>`}
+                  </td>
                   <td>
                     <div class="mono text-xs">${esc(lead.phone || '—')}</div>
-                    <div class="text-xs text-muted">${esc(lead.email || '—')}</div>
-                  </td>
-                  <td class="text-xs">
-                    ${lead.website ? `<a href="${esc(lead.website)}" target="_blank" style="color:var(--sage)">${esc(lead.website.replace(/^https?:\/\//, ''))}</a>` : `<span class="badge badge-amber">No Website</span>`}
-                  </td>
-                  <td class="mono text-xs">
-                    <div>${formatCompact(lead.followers)} <span class="text-muted">fol</span></div>
-                    <div class="text-muted">${formatCompact(lead.likes)} likes</div>
-                  </td>
-                  <td style="max-width:250px">
-                    <div class="text-xs truncate" title="${esc(lead.extractedInfo)}">${esc(lead.extractedInfo)}</div>
-                    <div class="flex flex-wrap mt-2" style="gap:4px">
-                      ${(lead.opportunityFlags || []).map((f) => `<span class="badge" style="font-size:10.5px">${esc(f)}</span>`).join('')}
+                    <div class="text-xs mt-1">
+                      ${lead.website
+                        ? `<a href="${esc(lead.website)}" target="_blank" style="color:var(--sage)">${esc(lead.website.replace(/^https?:\/\//, '').slice(0, 26))}</a>`
+                        : (lead.opportunityFlags || []).includes('Running Google Ads')
+                          ? `<span class="badge badge-sky" style="font-size:10px">Running Ads</span>`
+                          : `<span class="badge badge-amber" style="font-size:10px">No Website</span>`}
                     </div>
                   </td>
-                  <td class="mono text-xs text-muted">${esc(lead.saveDate)}</td>
+                  <td style="max-width:280px">
+                    <div class="flex flex-wrap gap-1" style="gap:4px;margin-bottom:4px">
+                      ${(lead.opportunityFlags || []).slice(0, 3).map((f) => `<span class="badge ${f === 'Running Google Ads' ? 'badge-sky' : f === 'No Website' || f.startsWith('DIY') ? 'badge-amber' : ''}" style="font-size:9.5px;padding:1px 6px">${esc(f)}</span>`).join('')}
+                    </div>
+                    <div class="text-xs text-secondary" style="white-space:normal;line-height:1.4">
+                      ${lead.reviewSnippet ? `<em>"${esc(lead.reviewSnippet.slice(0, 95))}${lead.reviewSnippet.length > 95 ? '...' : ''}"</em>` : esc((lead.extractedInfo || '').slice(0, 110))}
+                    </div>
+                  </td>
+                  <td>
+                    ${lead.isDuplicate
+                      ? `<span class="badge badge-red">Duplicate</span>`
+                      : `<span class="badge ${lead.heatScore === 'Hot' ? 'badge-brand' : lead.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(lead.heatScore)}</span>`}
+                  </td>
                   <td>
                     <div class="flex gap-2">
-                      <button class="btn btn-xs" data-ls-inspect="${esc(lead.id)}">Inspect / Edit</button>
-                      <button class="btn btn-xs btn-ghost" data-ls-remove="${esc(lead.id)}">✕</button>
+                      <button class="btn btn-xs" data-ls-inspect="${esc(lead.id)}">Edit</button>
+                      <button class="btn btn-xs btn-ghost" data-ls-remove="${esc(lead.id)}" style="color:var(--red)">✕</button>
                     </div>
                   </td>
                 </tr>
@@ -345,237 +443,211 @@ export function renderLeadSorter() {
         </div>
       ` : `
         <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
-          No screenshots staged yet. Drop your TikTok or Facebook business profile screenshots above — OpenAI GPT Vision will extract and sort every lead automatically.
+          Queue is empty. Drop a Google Maps scraper <code>.csv</code> file or social screenshots above to extract rich leads.
         </div>
       `}
     </div>
   `;
 }
 
-function openInspectorModal(leadId) {
-  const lead = (store.state.leadSorterQueue || []).find((l) => l.id === leadId);
+function openInspectModal(leadId) {
+  const lead = (store.state.leadSorterQueue || []).find((q) => q.id === leadId);
   if (!lead) return;
 
   openModal({
-    title: `Inspect & Edit Extracted Lead — ${esc(lead.company)}`,
+    title: `Inspect & Edit Lead — ${esc(lead.company)}`,
     wide: true,
     bodyHtml: `
-      <div class="grid-2" style="align-items:start">
-        <div class="card card-tight" style="background:var(--bg-subtle)">
-          <div class="flex items-center justify-between mb-3">
-            <span class="badge ${lead.platform === 'TikTok' ? 'badge-sky' : ''}">${esc(lead.platform)} Screenshot</span>
-            <span class="mono text-xs text-muted">Confidence ${lead.confidence || 90}%</span>
-          </div>
-          ${lead.previewDataUrl ? `
-            <img src="${lead.previewDataUrl}" alt="${esc(lead.sourceScreenshotName)}" style="width:100%;max-height:380px;object-fit:contain;border-radius:8px;border:1px solid var(--border)" />
-          ` : `
-            <div style="padding:28px 18px;border-radius:10px;border:1px dashed var(--border-strong);background:var(--surface);text-align:center">
-              <div class="badge badge-brand mb-3">${esc(lead.platform)} Business Profile</div>
-              <div style="font-size:17px;font-weight:700">${esc(lead.company)}</div>
-              <div class="text-muted text-sm">${esc(lead.handle || '')}</div>
-              <div class="mono text-xs text-muted mt-3">Source: ${esc(lead.sourceScreenshotName || 'upload.jpg')}</div>
-            </div>
-          `}
-        </div>
-
-        <form id="ls-edit-form" class="form-grid">
-          <div class="field"><label>Contact Name</label><input class="input" name="name" value="${esc(lead.name)}" /></div>
-          <div class="field"><label>Company</label><input class="input" name="company" value="${esc(lead.company)}" /></div>
-          <div class="field"><label>Industry</label><input class="input" name="industry" value="${esc(lead.industry)}" /></div>
-          <div class="field"><label>Platform</label>
-            <select class="select" name="platform">
-              <option ${lead.platform === 'TikTok' ? 'selected' : ''}>TikTok</option>
-              <option ${lead.platform === 'Facebook' ? 'selected' : ''}>Facebook</option>
-            </select>
-          </div>
-          <div class="field"><label>Phone (WhatsApp)</label><input class="input mono" name="phone" value="${esc(lead.phone)}" /></div>
-          <div class="field"><label>Email</label><input class="input" name="email" value="${esc(lead.email)}" /></div>
-          <div class="field span-2"><label>Website Link</label><input class="input" name="website" value="${esc(lead.website)}" placeholder="Leave blank if no website" /></div>
-          <div class="field"><label>Followers</label><input class="input mono" type="number" name="followers" value="${lead.followers}" /></div>
-          <div class="field"><label>Likes</label><input class="input mono" type="number" name="likes" value="${lead.likes}" /></div>
-          <div class="field span-2"><label>Save Date</label><input class="input mono" type="date" name="saveDate" value="${esc(lead.saveDate)}" /></div>
-          <div class="field span-2"><label>Extracted Lead Info</label><textarea class="textarea" name="extractedInfo">${esc(lead.extractedInfo)}</textarea></div>
-        </form>
-      </div>
+      <form id="ls-edit-form" class="form-grid">
+        <div class="field"><label>Business / Company</label><input class="input" name="company" value="${esc(lead.company)}" /></div>
+        <div class="field"><label>Contact Person (optional)</label><input class="input" name="name" value="${esc(lead.name)}" /></div>
+        <div class="field"><label>Industry / Niche</label><input class="input" name="industry" value="${esc(lead.industry)}" /></div>
+        <div class="field"><label>Location / Address</label><input class="input" name="location" value="${esc(lead.location || '')}" /></div>
+        <div class="field"><label>Phone / WhatsApp</label><input class="input mono" name="phone" value="${esc(lead.phone)}" /></div>
+        <div class="field"><label>Email</label><input class="input" name="email" value="${esc(lead.email)}" /></div>
+        <div class="field"><label>Website</label><input class="input" name="website" value="${esc(lead.website)}" /></div>
+        <div class="field"><label>Business Hours</label><input class="input" name="businessHours" value="${esc(lead.businessHours || '')}" /></div>
+        <div class="field"><label>Star Rating (0–5)</label><input class="input mono" type="number" step="0.1" min="0" max="5" name="rating" value="${lead.rating || 0}" /></div>
+        <div class="field"><label>Review Count</label><input class="input mono" type="number" name="reviewCount" value="${lead.reviewCount || 0}" /></div>
+        <div class="field span-2"><label>Customer Review Quote</label><input class="input" name="reviewSnippet" value="${esc(lead.reviewSnippet || '')}" /></div>
+        <div class="field span-2"><label>Scraped Insights / Outreach Hook</label><textarea class="textarea" name="extractedInfo">${esc(lead.extractedInfo || '')}</textarea></div>
+      </form>
     `,
-    footerHtml: `<button class="btn" id="ls-modal-cancel">Cancel</button><button class="btn btn-primary" id="ls-modal-save">Save Changes</button>`,
+    footerHtml: `<button class="btn" id="ls-mod-cancel">Cancel</button><button class="btn btn-primary" id="ls-mod-save">Save Changes</button>`,
     onMount(modalRoot, close) {
-      modalRoot.querySelector('#ls-modal-cancel')?.addEventListener('click', close);
-      modalRoot.querySelector('#ls-modal-save')?.addEventListener('click', () => {
+      modalRoot.querySelector('#ls-mod-cancel')?.addEventListener('click', close);
+      modalRoot.querySelector('#ls-mod-save')?.addEventListener('click', () => {
         const fd = new FormData(modalRoot.querySelector('#ls-edit-form'));
-        const updatedFields = {
-          name: String(fd.get('name') || '').trim(),
+        const updated = {
+          ...lead,
           company: String(fd.get('company') || '').trim(),
-          industry: String(fd.get('industry') || '').trim(),
-          platform: String(fd.get('platform') || 'TikTok'),
+          name: String(fd.get('name') || '').trim(),
+          industry: String(fd.get('industry') || 'General').trim(),
+          location: String(fd.get('location') || '').trim(),
           phone: String(fd.get('phone') || '').trim(),
           email: String(fd.get('email') || '').trim(),
           website: String(fd.get('website') || '').trim(),
-          followers: Number(fd.get('followers')) || 0,
-          likes: Number(fd.get('likes')) || 0,
-          saveDate: String(fd.get('saveDate') || todayIso()),
+          businessHours: String(fd.get('businessHours') || '').trim(),
+          rating: Number(fd.get('rating')) || 0,
+          reviewCount: Number(fd.get('reviewCount')) || 0,
+          reviewSnippet: String(fd.get('reviewSnippet') || '').trim(),
           extractedInfo: String(fd.get('extractedInfo') || '').trim(),
         };
-        const scored = scoreLead(updatedFields);
+        const scored = scoreLead(updated);
         store.update((s) => ({
           ...s,
-          leadSorterQueue: s.leadSorterQueue.map((item) =>
-            item.id === leadId ? { ...item, ...updatedFields, ...scored } : item
-          ),
+          leadSorterQueue: s.leadSorterQueue.map((q) => (q.id === leadId ? { ...updated, ...scored } : q)),
         }));
         close();
-        showToast(`Updated ${updatedFields.company}`);
+        showToast(`Updated ${updated.company}`);
       });
     },
   });
 }
 
 export function bindLeadSorter(root) {
-  root.querySelectorAll('[data-go]').forEach((btn) => {
-    btn.addEventListener('click', () => store.navigate(btn.getAttribute('data-go')));
-  });
-
   root.querySelectorAll('[data-ls-tab]').forEach((btn) => {
     btn.addEventListener('click', () => store.setUi({ leadSorterTab: btn.getAttribute('data-ls-tab') }));
   });
 
+  root.querySelector('#ls-csv-niche')?.addEventListener('input', (e) => {
+    csvNicheOverride = e.target.value;
+  });
+  root.querySelector('#ls-csv-city')?.addEventListener('input', (e) => {
+    csvCityOverride = e.target.value;
+  });
+
+  const csvInput = root.querySelector('#ls-csv-input');
+  const csvDrop = root.querySelector('#ls-csv-dropzone');
+  root.querySelector('#ls-csv-pick-btn')?.addEventListener('click', () => csvInput?.click());
+  csvInput?.addEventListener('change', (e) => {
+    const file = e.target.files?.[0];
+    if (file) handleCsvUpload(file);
+  });
+  csvDrop?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    csvDrop.classList.add('dragover');
+  });
+  csvDrop?.addEventListener('dragleave', () => csvDrop.classList.remove('dragover'));
+  csvDrop?.addEventListener('drop', (e) => {
+    e.preventDefault();
+    csvDrop.classList.remove('dragover');
+    const file = Array.from(e.dataTransfer.files || []).find((f) => /\.csv$/i.test(f.name) || f.type.includes('csv'));
+    if (file) handleCsvUpload(file);
+    else showToast('Please drop a .csv file exported from your Google Maps scraper.', true);
+  });
+
+  // Screenshot uploader
   const fileInput = root.querySelector('#ls-file-input');
   const dropzone = root.querySelector('#ls-dropzone');
-
-  const handleFiles = async (fileList) => {
-    const files = Array.from(fileList || []).filter((f) => f.type.startsWith('image/')).slice(0, 120);
-    if (!files.length) {
-      showToast('Select PNG, JPG, or WEBP screenshot images');
-      return;
-    }
-    await runGptVisionBatch(files);
-  };
-
-  root.querySelector('#ls-choose-files')?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    fileInput?.click();
+  root.querySelector('#ls-pick-files')?.addEventListener('click', () => fileInput?.click());
+  fileInput?.addEventListener('change', (e) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length) runGptVisionBatch(files);
   });
-
-  dropzone?.addEventListener('click', (e) => {
-    if (e.target.closest('button')) return;
-    fileInput?.click();
+  dropzone?.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dropzone.classList.add('dragover');
   });
-
-  fileInput?.addEventListener('change', (e) => handleFiles(e.target.files));
-  dropzone?.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('dragover'); });
   dropzone?.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
   dropzone?.addEventListener('drop', (e) => {
     e.preventDefault();
     dropzone.classList.remove('dragover');
-    handleFiles(e.dataTransfer.files);
+    const files = Array.from(e.dataTransfer.files || []).filter((f) => f.type.startsWith('image/'));
+    if (files.length) runGptVisionBatch(files);
   });
 
-  root.querySelector('#ls-run-urls')?.addEventListener('click', () => {
-    const raw = root.querySelector('#ls-url-textarea')?.value || '';
-    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (!lines.length) {
-      showToast('Paste at least one TikTok or Facebook profile URL');
-      return;
-    }
-    const staged = lines.map((line, idx) => {
-      const isFb = line.toLowerCase().includes('facebook');
-      const handle = line.split('/').filter(Boolean).pop() || line;
-      const draft = {
-        id: `ext_${Date.now()}_${idx}`,
-        sourceScreenshotName: line,
-        platform: isFb ? 'Facebook' : 'TikTok',
-        handle,
-        name: '',
-        company: handle.replace(/^@/, '').replace(/[_-]+/g, ' '),
-        industry: 'General',
-        phone: '',
-        email: '',
-        website: '',
-        likes: 0,
-        followers: 0,
-        extractedInfo: `Profile URL queued: ${line}`,
-        saveDate: todayIso(),
-        confidence: 70,
-        dealValueZar: 0,
-      };
-      const scored = scoreLead(draft);
-      const dup = findDuplicateContact(draft, store.state.contacts);
-      return { ...draft, ...scored, isDuplicate: Boolean(dup), selected: !dup };
-    });
-    store.update((s) => ({ ...s, leadSorterQueue: [...staged, ...(s.leadSorterQueue || [])] }));
-    showToast(`Staged ${staged.length} profile URL(s)`);
-  });
-
+  // Queue controls
   root.querySelector('#ls-toggle-all')?.addEventListener('change', (e) => {
     const checked = e.target.checked;
-    store.update((s) => ({
-      ...s,
-      leadSorterQueue: s.leadSorterQueue.map((item) => ({ ...item, selected: checked })),
-    }));
+    store.update((s) => ({ ...s, leadSorterQueue: s.leadSorterQueue.map((q) => ({ ...q, selected: checked })) }));
   });
 
-  root.querySelectorAll('.ls-row-check').forEach((chk) => {
-    chk.addEventListener('change', () => {
-      const id = chk.getAttribute('data-id');
+  root.querySelectorAll('[data-ls-check]').forEach((cb) => {
+    cb.addEventListener('change', () => {
+      const id = cb.getAttribute('data-ls-check');
       store.update((s) => ({
         ...s,
-        leadSorterQueue: s.leadSorterQueue.map((item) => (item.id === id ? { ...item, selected: chk.checked } : item)),
+        leadSorterQueue: s.leadSorterQueue.map((q) => (q.id === id ? { ...q, selected: cb.checked } : q)),
       }));
     });
   });
 
+  root.querySelector('#ls-select-clean')?.addEventListener('click', () => {
+    store.update((s) => ({ ...s, leadSorterQueue: s.leadSorterQueue.map((q) => ({ ...q, selected: !q.isDuplicate })) }));
+  });
+
+  root.querySelector('#ls-polish-gpt')?.addEventListener('click', runGptPolishSelected);
+
   root.querySelectorAll('[data-ls-inspect]').forEach((btn) => {
-    btn.addEventListener('click', () => openInspectorModal(btn.getAttribute('data-ls-inspect')));
+    btn.addEventListener('click', () => openInspectModal(btn.getAttribute('data-ls-inspect')));
   });
 
   root.querySelectorAll('[data-ls-remove]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-ls-remove');
-      store.update((s) => ({ ...s, leadSorterQueue: s.leadSorterQueue.filter((item) => item.id !== id) }));
+      store.update((s) => ({ ...s, leadSorterQueue: s.leadSorterQueue.filter((q) => q.id !== id) }));
     });
   });
 
   root.querySelector('#ls-clear-queue')?.addEventListener('click', () => {
     store.update((s) => ({ ...s, leadSorterQueue: [] }));
-    showToast('Cleared staged queue');
+    showToast('Cleared Lead Sorter queue');
   });
 
   root.querySelector('#ls-approve-selected')?.addEventListener('click', () => {
-    const chosen = (store.state.leadSorterQueue || []).filter((item) => item.selected);
+    const chosen = (store.state.leadSorterQueue || []).filter((q) => q.selected);
     if (!chosen.length) return;
-    const saveDate = todayIso();
-    const newContacts = chosen.map((lead, idx) => ({
-      id: `c_${Date.now()}_${idx}`,
-      name: lead.name || lead.company,
-      company: lead.company,
-      industry: lead.industry || 'General',
-      phone: lead.phone || '',
-      email: lead.email || '',
-      website: lead.website || '',
-      platform: lead.platform,
-      handle: lead.handle || '',
-      likes: lead.likes || 0,
-      followers: lead.followers || 0,
-      extractedInfo: lead.extractedInfo || '',
-      opportunityFlags: lead.opportunityFlags || [],
-      heatScore: lead.heatScore || 'Warm',
-      saveDate: lead.saveDate || saveDate,
-      stage: '1st Outreach',
+    const nowIso = new Date().toISOString();
+    const newContacts = chosen.map((q, idx) => ({
+      id: `c_ls_${Date.now()}_${idx}`,
+      name: q.name || q.company,
+      company: q.company,
+      industry: q.industry || 'General',
+      phone: q.phone || '',
+      secondaryPhone: '',
+      email: q.email || '',
+      website: q.website || '',
+      platform: q.platform || 'Google Maps',
+      handle: q.handle || '',
+      tiktokHandle: q.platform === 'TikTok' ? (q.handle || '') : '',
+      facebookHandle: q.platform === 'Facebook' ? (q.handle || '') : '',
+      location: q.location || '',
+      rating: Number(q.rating) || 0,
+      reviewCount: Number(q.reviewCount) || 0,
+      businessHours: q.businessHours || '',
+      googleMapsUrl: q.googleMapsUrl || '',
+      reviewSnippet: q.reviewSnippet || '',
+      likes: Number(q.likes) || 0,
+      followers: Number(q.followers) || 0,
+      extractedInfo: q.extractedInfo || '',
+      opportunityFlags: q.opportunityFlags || [],
+      heatScore: q.heatScore || 'Warm',
+      saveDate: q.saveDate || todayIso(),
+      stage: 'Uncontacted',
+      stageChangedAt: nowIso,
       dealValueZar: 0,
       outboundCount: 0,
-      sourceScreenshotName: lead.sourceScreenshotName,
-      notes: lead.extractedInfo || '',
+      notes: q.extractedInfo || '',
     }));
 
-    store.update((s) => ({
-      ...s,
-      contacts: [...newContacts, ...s.contacts],
-      leadSorterQueue: s.leadSorterQueue.filter((item) => !item.selected),
-      automationLog: [
-        { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `Lead Sorter saved ${newContacts.length} contact(s) on ${saveDate}.` },
-        ...(s.automationLog || []),
-      ].slice(0, 40),
-    }));
-    showToast(`Saved ${newContacts.length} lead(s) to Contacts!`);
+    const chosenIds = new Set(chosen.map((q) => q.id));
+    store.update(
+      (s) => ({
+        ...s,
+        contacts: [...newContacts, ...s.contacts],
+        leadSorterQueue: s.leadSorterQueue.filter((q) => !chosenIds.has(q.id)),
+        automationLog: [
+          {
+            id: `al_${Date.now()}`,
+            timestamp: nowIso,
+            text: `Lead Sorter saved ${newContacts.length} lead(s) to Uncontacted.`,
+          },
+          ...(s.automationLog || []),
+        ].slice(0, 40),
+      }),
+      { immediate: true }
+    );
+    showToast(`Saved ${newContacts.length} lead(s) to Contacts (Uncontacted)!`);
   });
 }
