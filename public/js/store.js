@@ -110,16 +110,20 @@ class BosStore {
         if (localRes.ok) {
           const payload = await localRes.json();
           const diskContacts = Array.isArray(payload?.state?.contacts) ? payload.state.contacts : [];
+          const diskMeetings = Array.isArray(payload?.state?.meetings) ? payload.state.meetings : [];
           const diskLogs = Array.isArray(payload?.state?.automationLog) ? payload.state.automationLog : [];
-          if (diskContacts.length) {
+          if (diskContacts.length || diskMeetings.length) {
             const existingIds = new Set((this.state.contacts || []).map((c) => c.id));
             const freshContacts = diskContacts.filter((c) => c?.id && !existingIds.has(c.id));
-            if (freshContacts.length) {
+            const existingMeetingIds = new Set((this.state.meetings || []).map((m) => m.id));
+            const freshMeetings = diskMeetings.filter((m) => m?.id && !existingMeetingIds.has(m.id));
+            if (freshContacts.length || freshMeetings.length) {
               const existingLogIds = new Set((this.state.automationLog || []).map((l) => l.id));
               const freshLogs = diskLogs.filter((l) => l?.id && !existingLogIds.has(l.id));
               this.state = {
                 ...this.state,
                 contacts: [...freshContacts, ...(this.state.contacts || [])],
+                meetings: [...freshMeetings, ...(this.state.meetings || [])],
                 automationLog: [...freshLogs, ...(this.state.automationLog || [])].slice(0, 40),
               };
               this.persistLocalOnly();

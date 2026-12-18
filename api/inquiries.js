@@ -1,5 +1,10 @@
-// Public Website Inquiry & Client Project Brief Capture -> Auto-Saves to Supabase CRM + Local State Fallback
-// Handles POST /api/inquiries for both /contact ("quote") and /project-brief ("project_brief").
+// Public Website Lead Capture -> Auto-Saves to Supabase CRM + Meetings Calendar + Local State Fallback
+// Handles POST /api/inquiries for:
+//   - "audit"         : Free One-Page Audit (/#audit) -> Contacts CRM (Uncontacted, tagged "audit")
+//   - "booking"       : Book a Free 20-Min Call (/#book-call or /contact) -> Contacts CRM (Booked Meeting) + Meetings Calendar
+//   - "quote"         : Classic Quote Request
+//   - "project_brief" : 5-Step Project Brief
+//   - "signup"        : Landing Page Sign-Up
 
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -23,6 +28,26 @@ function normalizeSaPhone(phone) {
     return `+27 ${b.slice(0, 2)} ${b.slice(2, 5)} ${b.slice(5)}`;
   }
   return raw;
+}
+
+function resolveBookingDate(preferredDay) {
+  const label = String(preferredDay || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(label)) return label;
+  const offsetMap = {
+    Tomorrow: 1,
+    'In 2 Days': 2,
+    'This Week': 3,
+    'Next Week': 7,
+  };
+  const days = offsetMap[label] ?? 1;
+  const dt = new Date(Date.now() + days * 86400000);
+  return dt.toISOString().slice(0, 10);
+}
+
+function resolveBookingTime(preferredTime) {
+  const raw = String(preferredTime || '11:00').trim();
+  const match = raw.match(/(\d{1,2}:\d{2})/);
+  return match ? match[1].padStart(5, '0') : '11:00';
 }
 
 function getSupabaseCreds() {
@@ -61,7 +86,7 @@ async function sbPost(url, anonKey, table, row) {
   }
 }
 
-async function persistToLocalDisk(contact, logItem) {
+async function persistToLocalDisk(contact, logItem, meetingItem = null) {
   try {
     const dataDir = process.env.VERCEL ? '/tmp/greenway-bos-data' : path.join(process.cwd(), 'data');
     const stateFile = path.join(dataDir, 'bos-state.json');
@@ -72,7 +97,7 @@ async function persistToLocalDisk(contact, logItem) {
       state = JSON.parse(raw);
     } catch {
       state = {
-        version: 3,
+        version: 4,
         contacts: [],
         messages: [],
         meetings: [],
@@ -85,6 +110,9 @@ async function persistToLocalDisk(contact, logItem) {
       };
     }
     state.contacts = [contact, ...(Array.isArray(state.contacts) ? state.contacts : [])];
+    if (meetingItem) {
+      state.meetings = [meetingItem, ...(Array.isArray(state.meetings) ? state.meetings : [])];
+    }
     state.automationLog = [logItem, ...(Array.isArray(state.automationLog) ? state.automationLog : [])].slice(0, 40);
     await fs.writeFile(stateFile, JSON.stringify(state, null, 2), 'utf8');
     return true;
@@ -103,26 +131,59 @@ export default async function handler(req, res) {
 
   try {
     const body = typeof req.body === 'string' ? JSON.parse(req.body || '{}') : (req.body || {});
-    const type = body.type === 'project_brief' ? 'project_brief' : 'quote';
+    const allowedTypes = new Set(['audit', 'booking', 'project_brief', 'signup', 'quote']);
+    const type = allowedTypes.has(body.type) ? body.type : 'quote';
+
     const name = String(body.name || '').trim();
-    const company = String(body.company || '').trim() || name;
+    const company = String(body.company || body.business || '').trim() || name;
     const email = String(body.email || '').trim();
-    const phone = normalizeSaPhone(body.phone || '');
-    const website = String(body.website || '').trim();
+    const phone = normalizeSaPhone(body.phone || body.whatsapp || '');
+    const website = String(body.website || body.link || '').trim();
     const location = String(body.location || '').trim();
-    const industry = String(body.industry || '').trim() || 'Website Inquiry';
     const situation = String(body.situation || '').trim();
-    const packageInterest = String(body.packageInterest || '').trim();
+    const packageInterest = String(body.packageInterest || body.need || '').trim();
+    const preferredDay = String(body.preferredDay || body.day || '').trim();
+    const preferredTime = String(body.preferredTime || body.time || '').trim();
     const goals = String(body.goals || body.message || '').trim();
 
-    if (!name || !email) {
-      return res.status(400).json({ ok: false, error: 'Please provide your name and email address.' });
+    const defaultIndustryMap = {
+      audit: 'Free Audit Request',
+      booking: '20-Min Call Booking',
+      signup: 'Website Sign-Up',
+      project_brief: 'Project Brief',
+      quote: 'Website Inquiry',
+    };
+    const industry = String(body.industry || '').trim() || defaultIndustryMap[type];
+
+    // Validation rules tailored to each public form
+    if (!name) {
+      return res.status(400).json({ ok: false, error: 'Please enter your name.' });
     }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (type === 'audit') {
+      if (!phone) {
+        return res.status(400).json({ ok: false, error: 'Please enter your WhatsApp number so Aaron can send your audit.' });
+      }
+      if (!website) {
+        return res.status(400).json({ ok: false, error: 'Please paste your Facebook page or website link.' });
+      }
+    } else if (type === 'booking') {
+      if (!phone) {
+        return res.status(400).json({ ok: false, error: 'Please enter your WhatsApp number so Aaron can confirm your call.' });
+      }
+    } else {
+      if (!email) {
+        return res.status(400).json({ ok: false, error: 'Please provide your name and email address.' });
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
+      }
+      if (type === 'quote' && !goals) {
+        return res.status(400).json({ ok: false, error: 'Please tell us briefly what the website should help your business do.' });
+      }
+    }
+
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return res.status(400).json({ ok: false, error: 'Please enter a valid email address.' });
-    }
-    if (type === 'quote' && !goals) {
-      return res.status(400).json({ ok: false, error: 'Please tell us briefly what the website should help your business do.' });
     }
 
     const nowIso = new Date().toISOString();
@@ -131,7 +192,21 @@ export default async function handler(req, res) {
 
     // Build structured notes for the founder's CRM
     const summaryParts = [];
-    if (type === 'project_brief') {
+    if (type === 'audit') {
+      summaryParts.push('SOURCE: Free One-Page Audit (greenway-solutions.co.za/#audit)');
+      summaryParts.push('Tag: audit');
+      if (company) summaryParts.push(`Business: ${company}`);
+      if (website) summaryParts.push(`Page / Website to Audit: ${website}`);
+      if (phone) summaryParts.push(`WhatsApp: ${phone}`);
+    } else if (type === 'booking') {
+      summaryParts.push('SOURCE: Free 20-Min Call Booking (greenway-solutions.co.za/#book-call)');
+      if (preferredDay || preferredTime) {
+        summaryParts.push(`Requested Slot: ${[preferredDay, preferredTime].filter(Boolean).join(' · ')}`);
+      }
+      if (packageInterest) summaryParts.push(`Looking to Build: ${packageInterest}`);
+      if (phone) summaryParts.push(`WhatsApp: ${phone}`);
+      if (goals) summaryParts.push(`Notes: ${goals}`);
+    } else if (type === 'project_brief') {
       summaryParts.push('SOURCE: Client Project Brief (greenway-solutions.co.za/project-brief)');
       if (packageInterest) summaryParts.push(`Package Tier: ${packageInterest}`);
       if (body.businessSummary) summaryParts.push(`Business Overview: ${String(body.businessSummary).trim()}`);
@@ -145,6 +220,10 @@ export default async function handler(req, res) {
       if (body.inspirationUrls) summaryParts.push(`Inspiration Links: ${String(body.inspirationUrls).trim()}`);
       if (body.timeline) summaryParts.push(`Target Timeline: ${String(body.timeline).trim()}`);
       if (body.extraNotes) summaryParts.push(`Extra Notes: ${String(body.extraNotes).trim()}`);
+    } else if (type === 'signup') {
+      summaryParts.push('SOURCE: Landing Page Sign-Up (greenway-solutions.co.za/#signup)');
+      if (body.interest) summaryParts.push(`Interest: ${String(body.interest).trim()}`);
+      if (goals) summaryParts.push(`Note: ${goals}`);
     } else {
       summaryParts.push('SOURCE: Website Quote Request (greenway-solutions.co.za/contact)');
       if (situation) summaryParts.push(`Situation: ${situation}`);
@@ -154,10 +233,23 @@ export default async function handler(req, res) {
 
     const fullSummary = summaryParts.join('\n');
     const flags = ['Website Inquiry'];
+    if (type === 'audit') flags.push('audit', 'Free 1-Page Audit');
+    if (type === 'booking') flags.push('20-Min Call Booked');
     if (type === 'project_brief') flags.push('Full Project Brief');
+    if (type === 'signup') flags.push('Free Audit Sign-Up');
     if (packageInterest) flags.push(packageInterest);
-    if (!website) flags.push('No Website');
+    if (!website && type !== 'booking') flags.push('No Website');
     if (phone) flags.push('WhatsApp Ready');
+
+    const handleMap = {
+      audit: 'free-audit',
+      booking: 'call-booking',
+      project_brief: 'project-brief',
+      signup: 'landing-signup',
+      quote: 'quote-form',
+    };
+
+    const initialStage = type === 'booking' ? 'Booked Meeting' : 'Uncontacted';
 
     const crmContact = {
       id,
@@ -165,7 +257,7 @@ export default async function handler(req, res) {
       company,
       industry,
       platform: 'Website',
-      handle: type === 'project_brief' ? 'project-brief' : 'quote-form',
+      handle: handleMap[type] || 'quote-form',
       phone,
       secondaryPhone: '',
       email,
@@ -182,7 +274,7 @@ export default async function handler(req, res) {
       opportunityFlags: [...new Set(flags)],
       heatScore: 'Hot',
       saveDate,
-      stage: 'Uncontacted',
+      stage: initialStage,
       stageChangedAt: nowIso,
       dealValueZar: 0,
       outboundCount: 0,
@@ -191,13 +283,47 @@ export default async function handler(req, res) {
       notes: fullSummary,
     };
 
+    // If this is a 20-min call booking, also schedule a meeting on the in-app Meetings Calendar
+    let meetingItem = null;
+    if (type === 'booking') {
+      const mDate = resolveBookingDate(preferredDay);
+      const mTime = resolveBookingTime(preferredTime);
+      meetingItem = {
+        id: crypto.randomUUID(),
+        contactId: id,
+        title: `20-Min Intro Call — ${company}`,
+        date: mDate,
+        time: mTime,
+        durationMin: 20,
+        channel: 'WhatsApp / Call',
+        link: '',
+        notes: [
+          `Booked via greenway-solutions.co.za`,
+          preferredDay ? `Preferred Day: ${preferredDay}` : '',
+          preferredTime ? `Preferred Time: ${preferredTime}` : '',
+          packageInterest ? `Need: ${packageInterest}` : '',
+          phone ? `WhatsApp: ${phone}` : '',
+        ].filter(Boolean).join('\n'),
+        status: 'Scheduled',
+      };
+    }
+
+    const logLabelMap = {
+      audit: 'Free 1-Page Audit Request (tag: audit)',
+      booking: `20-Min Call Booking (${preferredDay || 'Upcoming'} ${preferredTime || ''})`.trim(),
+      project_brief: 'Project Brief',
+      signup: 'Landing Sign-Up',
+      quote: 'Quote Request',
+    };
+
     const logItem = {
       id: crypto.randomUUID(),
       timestamp: nowIso,
-      text: `Inbound ${type === 'project_brief' ? 'Project Brief' : 'Quote Request'} from ${company} (${name}) — saved to Uncontacted.`,
+      text: `Inbound ${logLabelMap[type]} from ${company} (${name}) — saved to ${initialStage}.`,
     };
 
     let savedToSupabase = false;
+    let meetingSavedToSupabase = false;
     let supabaseWarning = '';
     const { url, anonKey } = getSupabaseCreds();
 
@@ -227,7 +353,7 @@ export default async function handler(req, res) {
         opportunity_flags: crmContact.opportunityFlags,
         heat_score: 'Hot',
         save_date: saveDate,
-        stage: 'Uncontacted',
+        stage: initialStage,
         stage_changed_at: nowIso,
         deal_value_zar: 0,
         outbound_count: 0,
@@ -260,7 +386,7 @@ export default async function handler(req, res) {
               opportunity_flags: crmContact.opportunityFlags,
               heat_score: 'Hot',
               save_date: saveDate,
-              stage: '1st Outreach',
+              stage: type === 'booking' ? 'Booked Meeting' : '1st Outreach',
               deal_value_zar: 0,
               outbound_count: 0,
               notes: fullSummary,
@@ -273,11 +399,31 @@ export default async function handler(req, res) {
         }
       }
 
+      if (savedToSupabase && meetingItem) {
+        try {
+          await sbPost(url, anonKey, 'meetings', {
+            id: meetingItem.id,
+            contact_id: id,
+            title: meetingItem.title,
+            meeting_date: meetingItem.date,
+            meeting_time: meetingItem.time,
+            duration_min: meetingItem.durationMin,
+            channel: meetingItem.channel,
+            link: meetingItem.link,
+            notes: meetingItem.notes,
+            status: meetingItem.status,
+          });
+          meetingSavedToSupabase = true;
+        } catch {
+          // Non-fatal
+        }
+      }
+
       if (savedToSupabase) {
         try {
-          await sbPost(url, anonKey, 'activity_log', {
+          await sbPost(url, anonKey, 'activity_logs', {
             id: logItem.id,
-            message: logItem.text,
+            text: logItem.text,
             created_at: nowIso,
           });
         } catch {
@@ -287,15 +433,17 @@ export default async function handler(req, res) {
     }
 
     // Also persist locally when not on Vercel (or as tmp backup)
-    await persistToLocalDisk(crmContact, logItem);
+    await persistToLocalDisk(crmContact, logItem, meetingItem);
 
     return res.status(200).json({
       ok: true,
       id,
       type,
       savedToSupabase,
+      meetingSavedToSupabase,
       warning: supabaseWarning || undefined,
       contact: crmContact,
+      meeting: meetingItem || undefined,
     });
   } catch (err) {
     return res.status(500).json({ ok: false, error: err?.message || 'Failed to save inquiry' });

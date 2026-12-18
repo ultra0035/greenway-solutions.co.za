@@ -52,10 +52,10 @@ export default async function handler(req, res) {
     supabaseAnonKey,
     publicContact: {
       companyName: 'Greenway Solutions',
-      tagline: 'Bringing ideas to life',
+      tagline: 'Your idea, and beyond',
       phone: companyPhone || '+27 67 000 0000',
       whatsapp: companyWhatsapp || companyPhone || '+27 67 000 0000',
-      email: companyEmail || 'info@greenwaysolutions.co.za',
+      email: companyEmail || 'aaron@greenwaysolutions.co.za',
       city: companyCity || 'South Africa',
       configured: Boolean(companyPhone || companyEmail),
     },

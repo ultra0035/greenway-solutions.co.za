@@ -1,181 +1,189 @@
-// Greenway Solutions — Public Website Content & Configuration
-// Swap hero photo anytime by replacing /public/img/hero-team.jpg.
-// Swap portfolio projects anytime by editing WORK_SHOWCASE below.
+// Greenway Solutions — Public Website Content & Data Module (Synced with business.md)
+// Single source of truth for real approved proof projects, Offer Ladder, FAQs, Blog Posts, and Call Booking slots.
 
-export const SERVICES = [
+export const SITE_ORIGIN = 'https://greenway-solutions.co.za';
+
+export const PROOF_PROJECTS = [
   {
-    num: '01',
-    title: 'Custom Business Websites',
-    description:
-      'Clean, fast-loading websites designed around how South African customers search on mobile and Google — built to earn trust in the first 5 seconds.',
-    tags: ['Mobile-First', 'SEO Ready', 'Custom Design'],
+    slug: 'dynamic-rental',
+    name: 'Dynamic Rental',
+    category: 'Fleet Management System',
+    plateClass: '',
+    headlineResult: 'Hours saved weekly',
+    resultSub: 'Custom bike rental operations & fleet tracking',
+    oneLiner: 'Custom bike rental fleet management system built to replace scattered spreadsheets and save daily operating time.',
+    challenge: 'Running a growing rental fleet across spreadsheets and WhatsApp messages burned hours every week tracking bikes, maintenance, riders, and active rentals.',
+    whatWeBuilt: [
+      'Custom bike rental fleet management system tailored around how Dynamic Rental actually operates.',
+      'Clean operational dashboards so daily check-ins, bike status, and rider records live in one place.',
+      'Built fast and cleanly so the team saves hours every week instead of fighting manual admin.',
+    ],
+    beyondStory: 'That core fleet system worked so well that it sparked a bigger business opportunity — leading straight into SongaPay for 500+ drivers.',
+    videoDuration: '0:45',
+    videoUrl: '', // Paste recorded MP4 URL or YouTube/Vimeo embed URL here when ready
+    videoSummary: 'How replacing spreadsheets with a custom fleet dashboard saved hours of weekly rental admin.',
   },
   {
-    num: '02',
-    title: 'WhatsApp, Quote & Booking Flows',
-    description:
-      'Turn website visitors into real conversations. We wire instant WhatsApp buttons, structured quote forms, and appointment booking straight into your daily workflow.',
-    tags: ['WhatsApp Integration', 'Quote Capture', 'Online Booking'],
+    slug: 'songapay',
+    name: 'SongaPay',
+    category: 'Fintech & Fleet Store · The "And Beyond" Story',
+    plateClass: 'songapay',
+    headlineResult: '500+ Drivers',
+    resultSub: 'Micro-loans & fleet store grown out of Dynamic Rental',
+    oneLiner: 'Micro-loans and fleet store serving 500+ drivers — grown directly out of the Dynamic Rental build.',
+    challenge: 'Once Dynamic Rental had fleet operations under control, drivers needed a reliable way to access micro-loans and fleet essentials without manual paperwork bottlenecks.',
+    whatWeBuilt: [
+      'End-to-end driver micro-loan & fleet store platform supporting 500+ drivers.',
+      'Structured accounts, tracking, and internal admin screens designed for real-world scale.',
+      'The true "your idea, and beyond" example: taking one working build and expanding it into a full revenue platform.',
+    ],
+    beyondStory: 'Started from solving one fleet operational headache and evolved into a fintech & fleet store serving over 500 drivers.',
+    videoDuration: '1:10',
+    videoUrl: '', // Paste recorded MP4 URL or YouTube/Vimeo embed URL here when ready
+    videoSummary: 'Growing from a fleet tool into a micro-loan and fleet store supporting 500+ active drivers.',
   },
   {
-    num: '03',
-    title: 'Website Redesigns & Ongoing Care',
-    description:
-      'Outgrew a slow DIY builder or outdated site? We modernize your layout, speed up page loads, connect Google Business Profile, and stay on hand for ongoing updates.',
-    tags: ['Speed Upgrade', 'Hosting & SSL', 'Ongoing Support'],
+    slug: 'kotto',
+    name: 'KOTTO',
+    category: 'Electric Mobility · Brand Website Redesign',
+    plateClass: 'kotto',
+    headlineResult: 'Full Web Redesign',
+    resultSub: 'Modern electric motorcycle brand & conversion upgrade',
+    oneLiner: 'Complete electric motorcycle brand website redesign crafted to look sharp, load fast, and turn visitors into enquiries.',
+    challenge: 'An ambitious electric motorcycle brand needs a digital storefront that feels as sharp and modern as the machines themselves — especially on mobile.',
+    whatWeBuilt: [
+      'Clean, fast-loading brand website redesign highlighting KOTTO’s electric motorcycles clearly.',
+      'Mobile-first layout with clear enquiry paths and technical SEO foundations baked in from day one.',
+      'Built to convert curious riders into real test-ride and purchase conversations.',
+    ],
+    beyondStory: 'Added clean conversion paths, speed optimization, and SEO groundwork beyond the visual refresh.',
+    videoDuration: '0:52',
+    videoUrl: '', // Paste recorded MP4 URL or YouTube/Vimeo embed URL here when ready
+    videoSummary: 'Redesigning an electric motorcycle brand website for speed, clarity, and real rider enquiries.',
   },
 ];
 
-// Quote-driven scope tiers — ZERO fixed prices displayed on the public site.
-export const PACKAGES = [
-  {
-    id: 'Starter Website',
-    badge: 'Launch Fast',
-    name: 'Starter Website',
-    idealFor: 'Ideal for local trades, studios, and growing service businesses getting online properly.',
-    featured: false,
-    deliverables: [
-      'Clean 1 to 3-page responsive website tailored to your brand',
-      'Instant Click-to-WhatsApp & quote request enquiry form',
-      'Google Maps & local South Africa SEO foundations',
-      'Fast mobile performance & SSL security setup',
-      'Handover walkthrough with our team',
-    ],
-  },
-  {
-    id: 'Business Growth Site',
-    badge: 'Most Popular',
-    name: 'Business Growth Site',
-    idealFor: 'Built for established South African businesses ready to capture consistent enquiries and bookings.',
-    featured: true,
-    deliverables: [
-      'Multi-page custom website (Home, Services, Work, About, Quote/Brief)',
-      'Structured Project Brief or Quote intake tailored to your niche',
-      'Google Business & local search optimization across your service areas',
-      'Custom photography direction, copy refinement & social links',
-      'Optional monthly care plan for updates, backups & speed monitoring',
-    ],
-  },
-  {
-    id: 'Custom Web System',
-    badge: 'Tailored Build',
-    name: 'Custom Web System',
-    idealFor: 'For online stores, booking portals, or bespoke digital tools designed around your operations.',
-    featured: false,
-    deliverables: [
-      'Bespoke UX/UI design and custom web application architecture',
-      'Online booking calendars, product catalogues, or client portals',
-      'Automated enquiry routing & database integrations',
-      'Dedicated staging previews before going live',
-      'Flexible staged milestones or ongoing partner support',
-    ],
-  },
-];
-
-export const WORK_SHOWCASE = [
-  {
-    title: 'Rivonia Plumbing Co.',
-    category: 'Trades & Emergency Services',
-    location: 'Sandton, Johannesburg',
-    image: '/img/work-trades.jpg',
-    summary:
-      'High-trust 24/7 emergency callout website built around rapid mobile WhatsApp quotes and clear suburb service coverage.',
-    outcome: 'Instant WhatsApp Callout Flow',
-    packageFit: 'Business Growth Site',
-  },
-  {
-    title: 'Paws & Suds Fourways',
-    category: 'Boutique Studio & Booking',
-    location: 'Fourways, Gauteng',
-    image: '/img/work-studio.jpg',
-    summary:
-      'Warm editorial studio website with curated service menus and frictionless appointment scheduling for busy pet owners.',
-    outcome: 'Online Appointment Scheduling',
-    packageFit: 'Business Growth Site',
-  },
-  {
-    title: 'Kasi Roast Co.',
-    category: 'Local Retail & E-Commerce',
-    location: 'Johannesburg, South Africa',
-    image: '/img/work-retail.jpg',
-    summary:
-      'Story-led specialty coffee storefront highlighting signature roasts, direct ZAR ordering, and wholesale enquiries.',
-    outcome: 'Direct Storefront & Wholesale Flow',
-    packageFit: 'Custom Web System',
-  },
-];
-
-export const PROCESS_STEPS = [
+export const OFFERS = [
   {
     step: '01',
-    title: 'Brief & Discovery',
-    text: 'Send a quick quote request or complete our 5-minute Project Brief. We review your business, customers, and goals before quoting clearly.',
+    id: 'Custom Website Build',
+    type: 'Once-Off Build',
+    name: 'Websites',
+    fee: 'Quoted on request',
+    feeSub: 'Custom scope after a free 20-min call',
+    isRetainer: false,
+    summary: 'Websites that look sharp, load fast on South African mobile networks, and turn visitors into WhatsApp enquiries and bookings.',
+    tags: ['React + Supabase', 'Mobile-First', 'WhatsApp & Call Booking', 'SEO Foundations'],
   },
   {
     step: '02',
-    title: 'Design & Preview',
-    text: 'We design a clean, mobile-first layout around your brand and real business strengths — you review a live preview and request refinements.',
+    id: 'SEO, Tracking & Consultancy Retainer',
+    type: 'Monthly Retainer',
+    name: 'SEO, Tracking & Consultancy',
+    fee: 'From R8,000 / mo',
+    feeSub: 'Ongoing rankings, analytics & conversion fixes',
+    isRetainer: true,
+    summary: 'Get found on Google, track every click and enquiry, and fix what is stopping visitors from converting — every single month.',
+    tags: ['Local SA SEO', 'Live Conversion Tracking', 'Monthly Fixes', 'Direct Founder Support'],
   },
   {
     step: '03',
-    title: 'Build & Lead Setup',
-    text: 'We build your responsive website, connect your domain, SSL, WhatsApp buttons, enquiry forms, and local Google SEO basics.',
-  },
-  {
-    step: '04',
-    title: 'Launch & Support',
-    text: 'Your new site goes live cleanly. Whether you prefer a once-off handover or ongoing monthly updates, you always deal directly with our team.',
+    id: 'Dashboard / Custom System',
+    type: 'Project + Support',
+    name: 'Dashboards & Systems',
+    fee: 'Quoted on request',
+    feeSub: 'Scoped upfront · Zero surprise creep',
+    isRetainer: false,
+    summary: 'POS, online ordering & delivery, fleet management, and internal ops tools built around how your business actually runs.',
+    tags: ['POS & Ordering', 'Fleet Management', 'Internal Ops Admin', 'Supabase Backend'],
   },
 ];
 
 export const FAQS = [
   {
-    q: 'How do quotes and pricing work?',
-    a: 'Every business has different pages and goals, so we quote transparently in South African Rand (ZAR) after seeing your brief or having a short chat. No hidden surprises — we offer both once-off builds and ongoing care options.',
+    q: 'How long does a build take?',
+    a: 'Most custom websites launch in 1 to 3 weeks once we agree on scope and have your business details. Larger dashboards and custom systems run in clear weekly milestones so you see working software early.',
   },
   {
-    q: 'How long does it take to launch a website?',
-    a: 'Most Starter and Business Growth websites launch within 1 to 3 weeks once we have your business details, logo, and photos. Larger custom systems follow clear weekly milestones.',
+    q: 'How does pricing work?',
+    a: 'Every website and custom system build is scoped around your exact needs, so I quote clearly after a free 20-minute call. Monthly SEO, tracking, and consultancy retainers start from R8,000/mo.',
   },
   {
-    q: 'Can you help if I do not have a domain, logo, or photos yet?',
-    a: 'Yes. We guide you through registering your .co.za domain, setting up business email, refining your copy, and sourcing clean imagery so nothing holds your launch back.',
+    q: 'What do I get after launch?',
+    a: 'You get a fast, live system with tracking and SEO foundations already wired in, plus a clear handover. If you want ongoing rankings, analytics, and conversion improvements, we can pair your build with a monthly retainer.',
   },
   {
-    q: 'Will my website work properly on mobile phones and WhatsApp?',
-    a: '100%. Most South African customers browse on their phones first, so we design mobile-first and wire direct Click-to-WhatsApp, Call, and Quote actions right where customers expect them.',
-  },
-  {
-    q: 'Do you work with businesses outside Johannesburg?',
-    a: 'Yes — we build and support websites remotely for businesses across all of South Africa (Johannesburg, Pretoria, Cape Town, Durban, and nationwide) with clear WhatsApp, email, and video check-ins.',
+    q: 'Can you fix or improve my existing site?',
+    a: 'Yes — send me your current site or Facebook page using the Free Audit form below. I will send back a plain-English one-page audit showing what is working, what is costing you customers, and what to fix first.',
   },
 ];
 
-export const BRIEF_STEPS = [
-  { num: 1, key: 'contact', label: 'Contact', kicker: 'YOUR DETAILS', title: 'Who should we speak to?' },
-  { num: 2, key: 'business', label: 'Business', kicker: 'ABOUT YOUR COMPANY', title: 'Tell us about the business.' },
-  { num: 3, key: 'website', label: 'Website', kicker: 'SCOPE & PAGES', title: 'What should the website do?' },
-  { num: 4, key: 'brand', label: 'Brand', kicker: 'VISUAL DIRECTION', title: 'Look, feel & inspiration.' },
-  { num: 5, key: 'delivery', label: 'Delivery', kicker: 'TIMELINE & LAUNCH', title: 'Timing & final notes.' },
+export const BLOG_POSTS = [
+  {
+    slug: 'google-maps-and-website-trust-south-africa',
+    title: 'Why South African Customers Check Google Maps & Your Website Before Calling',
+    category: 'Local SEO',
+    date: '14 Dec 2026',
+    readTime: '4 min read',
+    image: '/img/mascot-hero.jpg',
+    excerpt: 'Reviews on Google Maps get you noticed — but most local buyers click your website link to verify trust before messaging or calling.',
+    sections: [
+      {
+        heading: 'The 5-Second Local Trust Check',
+        paragraphs: [
+          'When someone searches for a local business in South Africa, they open 2 or 3 Google listings and tap the Website button.',
+          'If your site is slow, outdated, or missing completely, buyers quietly move on to a competitor who looks ready to help.',
+        ],
+      },
+      {
+        heading: 'Fix Tracking & Mobile Speed First',
+        paragraphs: [
+          'Every Greenway Solutions build ships with fast mobile rendering, instant WhatsApp + call booking buttons, and analytics tracking so you can see exactly which visitors convert.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'your-idea-and-beyond-without-scope-creep',
+    title: 'How We Build "Your Idea, And Beyond" Without Surprise Scope Creep',
+    category: 'Process',
+    date: '10 Dec 2026',
+    readTime: '3 min read',
+    image: '/img/raah-sketch.jpg',
+    excerpt: 'Most clients know what they want on day one, not what they will need in month three. Here is how we plan both upfront.',
+    sections: [
+      {
+        heading: 'Start With Your Exact Idea',
+        paragraphs: [
+          'Messy notes, voice notes, or rough sketches are completely fine. Step one is capturing what you actually picture — never handing you a watered-down template.',
+        ],
+      },
+      {
+        heading: 'Plan "Beyond" Together Upfront',
+        paragraphs: [
+          'Before a single line of code is written, we agree together on the practical extras that save time later — analytics, SEO structure, and the admin screen you will need in month three — priced transparently into scope.',
+        ],
+      },
+    ],
+  },
+  {
+    slug: 'whatsapp-quote-buttons-convert-local-leads',
+    title: 'Why Pairing a 20-Min Call Booking With Direct WhatsApp Wins More SA Clients',
+    category: 'Conversion',
+    date: '04 Dec 2026',
+    readTime: '3 min read',
+    image: '/img/raah-wave.jpg',
+    excerpt: 'Some buyers want to book a calendar slot; others want to message you on WhatsApp immediately. Give them both cleanly.',
+    sections: [
+      {
+        heading: 'Meet Local Buyers Where They Already Are',
+        paragraphs: [
+          'South African business owners live on WhatsApp. Making it effortless to either book a quick 20-minute call or send a direct WhatsApp message dramatically lifts enquiry rates.',
+        ],
+      },
+    ],
+  },
 ];
 
-export const QUOTE_SITUATIONS = [
-  'I need a brand new website',
-  'I want to redesign my existing website',
-  'Starter Website',
-  'Business Growth Site',
-  'Custom Web System',
-  'Ongoing website updates & support',
-];
-
-export const BRIEF_PAGE_OPTIONS = [
-  'Home Page',
-  'Services / Offerings',
-  'Pricing / Packages',
-  'Gallery / Past Work',
-  'About Our Team',
-  'Contact & WhatsApp Quote',
-  'Online Booking Form',
-  'Online Store / Catalogue',
-  'FAQ Section',
-];
+export const CALL_DAYS = ['Tomorrow', 'In 2 Days', 'This Week', 'Next Week'];
+export const CALL_TIMES = ['09:00 SAST', '11:00 SAST', '14:00 SAST', '16:00 SAST'];

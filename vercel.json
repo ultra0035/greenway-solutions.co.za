@@ -6,6 +6,6 @@
     { "source": "/admin", "destination": "/admin.html" },
     { "source": "/admin/(.*)", "destination": "/admin.html" },
     { "source": "/portal/(.*)", "destination": "/admin.html" },
-    { "source": "/((?!api/|js/|img/|styles\\.css|site\\.css|index\\.html|admin\\.html).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|js/|img/|styles\\.css|site\\.css|index\\.html|admin\\.html|robots\\.txt|sitemap\\.xml).*)", "destination": "/index.html" }
   ]
 }
