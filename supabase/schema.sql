@@ -46,7 +46,7 @@ create table if not exists public.contacts (
   secondary_phone text not null default '',
   email text not null default '',
   website text not null default '',
-  platform text not null default 'Google Maps' check (platform in ('Google Maps', 'TikTok', 'Facebook', 'Manual')),
+  platform text not null default 'Google Maps' check (platform in ('Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual')),
   handle text not null default '',
   tiktok_handle text not null default '',
   facebook_handle text not null default '',
@@ -98,7 +98,7 @@ alter table public.contacts add column if not exists google_maps_url text not nu
 alter table public.contacts add column if not exists review_snippet text not null default '';
 alter table public.contacts add column if not exists stage_changed_at timestamptz;
 alter table public.contacts drop constraint if exists contacts_platform_check;
-alter table public.contacts add constraint contacts_platform_check check (platform in ('Google Maps', 'TikTok', 'Facebook', 'Manual'));
+alter table public.contacts add constraint contacts_platform_check check (platform in ('Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual'));
 alter table public.contacts drop constraint if exists contacts_stage_check;
 alter table public.contacts add constraint contacts_stage_check check (stage in (
   'Uncontacted','1st Outreach','2nd Outreach','3rd Outreach','Replied',

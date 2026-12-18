@@ -52,6 +52,86 @@ function parseInitialRoute() {
   }
 }
 
+const ADMIN_AUTH_KEY = 'greenway_admin_unlocked_v1';
+let adminAuthError = '';
+let adminAuthChecking = false;
+
+function isAdminUnlocked() {
+  try {
+    return window.sessionStorage.getItem(ADMIN_AUTH_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function renderAdminLockScreen(appEl) {
+  const { state } = store;
+  document.documentElement.setAttribute('data-theme', state.theme || 'dark');
+  appEl.innerHTML = `
+    <div style="min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--bg)">
+      <div class="card" style="width:min(420px,100%);padding:30px 28px">
+        <div class="flex items-center gap-3 mb-4">
+          <div class="brand-mark">${GREENWAY_LOGO_SVG}</div>
+          <div>
+            <div style="font-size:17px;font-weight:750;letter-spacing:-0.02em">${esc(state.company.name)}</div>
+            <div class="text-xs text-muted">Private Team Backend · Restricted Access</div>
+          </div>
+        </div>
+        <h2 style="margin:0 0 6px;font-size:20px;font-weight:750">Founder Sign In</h2>
+        <p class="text-muted text-sm" style="margin:0 0 18px">Enter your team passcode to unlock CRM, Lead Sorter, Pipeline &amp; Invoices.</p>
+        ${adminAuthError ? `<div class="text-xs mb-3" style="padding:10px 12px;border-radius:8px;background:var(--red-soft);color:var(--red);border:1px solid rgba(239,68,68,0.28)">${esc(adminAuthError)}</div>` : ''}
+        <form id="admin-unlock-form" class="flex-col gap-3">
+          <div class="field">
+            <label for="admin-passcode-input">Team Passcode</label>
+            <input class="input" id="admin-passcode-input" type="password" autocomplete="current-password" placeholder="Enter passcode" required autofocus />
+          </div>
+          <button type="submit" class="btn btn-primary" id="admin-unlock-btn" style="width:100%;justify-content:center" ${adminAuthChecking ? 'disabled' : ''}>
+            ${adminAuthChecking ? 'Verifying...' : 'Unlock Dashboard →'}
+          </button>
+        </form>
+        <div class="flex items-center justify-between mt-4 text-xs text-muted" style="border-top:1px solid var(--border);padding-top:14px">
+          <a href="/" style="color:var(--sage);text-decoration:none;font-weight:600">← Back to Public Website</a>
+          <span>Set <code>ADMIN_PASSCODE</code> in Vercel</span>
+        </div>
+      </div>
+    </div>
+  `;
+
+  appEl.querySelector('#admin-unlock-form')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = appEl.querySelector('#admin-passcode-input');
+    const passcode = String(input?.value || '').trim();
+    if (!passcode) return;
+    adminAuthChecking = true;
+    adminAuthError = '';
+    renderAdminLockScreen(appEl);
+    try {
+      const res = await fetch('/api/admin-auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passcode }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        try { window.sessionStorage.setItem(ADMIN_AUTH_KEY, '1'); } catch {}
+        adminAuthError = '';
+        adminAuthChecking = false;
+        renderApp();
+        store.hydrateRemote();
+        return;
+      }
+      adminAuthError = data.error || 'Incorrect passcode.';
+    } catch {
+      adminAuthError = 'Unable to verify passcode. Check connection.';
+    } finally {
+      adminAuthChecking = false;
+      if (!isAdminUnlocked()) {
+        renderAdminLockScreen(appEl);
+      }
+    }
+  });
+}
+
 function renderApp() {
   const appEl = document.getElementById('app');
   if (!appEl) return;
@@ -62,6 +142,11 @@ function renderApp() {
   if (ui.route === 'portal' && ui.portalProjectId) {
     appEl.innerHTML = renderClientPortal(ui.portalProjectId);
     bindClientPortal(appEl);
+    return;
+  }
+
+  if (!isAdminUnlocked()) {
+    renderAdminLockScreen(appEl);
     return;
   }
 
@@ -136,7 +221,11 @@ function renderApp() {
             <span class="listener-dot" style="${sbError ? 'background:var(--red);box-shadow:none' : ''}"></span>
             <span>${sbError ? 'Sync Error · View' : sbLive ? 'Supabase Connected' : 'Local Mode · Connect DB'}</span>
           </button>
-          <div class="text-xs text-muted mt-2" style="text-align:center">BOS v4 Production · ZAR Non-VAT</div>
+          <div class="flex items-center justify-between gap-2 mt-2">
+            <a href="/" class="btn btn-xs" style="flex:1;justify-content:center;text-decoration:none">Website ↗</a>
+            <button class="btn btn-xs" id="bos-lock-btn" style="flex:1;justify-content:center">Lock</button>
+          </div>
+          <div class="text-xs text-muted mt-2" style="text-align:center">Team Backend · ZAR Non-VAT</div>
         </div>
       </aside>
 
@@ -215,6 +304,11 @@ function renderApp() {
 
   appEl.querySelector('#bos-theme-btn')?.addEventListener('click', () => {
     store.update((s) => ({ ...s, theme: s.theme === 'dark' ? 'light' : 'dark' }));
+  });
+
+  appEl.querySelector('#bos-lock-btn')?.addEventListener('click', () => {
+    try { window.sessionStorage.removeItem(ADMIN_AUTH_KEY); } catch {}
+    renderApp();
   });
 
   appEl.querySelector('#topbar-timer-pill')?.addEventListener('click', () => {

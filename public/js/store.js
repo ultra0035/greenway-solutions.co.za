@@ -103,7 +103,35 @@ class BosStore {
       }
     }
 
-    if (!sb?.url || !sb?.anonKey) return;
+    if (!sb?.url || !sb?.anonKey) {
+      // Local mode fallback: merge any newly submitted website inquiries persisted in /api/state
+      try {
+        const localRes = await fetch('/api/state');
+        if (localRes.ok) {
+          const payload = await localRes.json();
+          const diskContacts = Array.isArray(payload?.state?.contacts) ? payload.state.contacts : [];
+          const diskLogs = Array.isArray(payload?.state?.automationLog) ? payload.state.automationLog : [];
+          if (diskContacts.length) {
+            const existingIds = new Set((this.state.contacts || []).map((c) => c.id));
+            const freshContacts = diskContacts.filter((c) => c?.id && !existingIds.has(c.id));
+            if (freshContacts.length) {
+              const existingLogIds = new Set((this.state.automationLog || []).map((l) => l.id));
+              const freshLogs = diskLogs.filter((l) => l?.id && !existingLogIds.has(l.id));
+              this.state = {
+                ...this.state,
+                contacts: [...freshContacts, ...(this.state.contacts || [])],
+                automationLog: [...freshLogs, ...(this.state.automationLog || [])].slice(0, 40),
+              };
+              this.persistLocalOnly();
+              this.emit();
+            }
+          }
+        }
+      } catch {
+        // Ignore offline
+      }
+      return;
+    }
 
     const localCount = countWorkspaceRecords(this.state);
     const res = await loadWorkspaceFromSupabase(sb.url, sb.anonKey);

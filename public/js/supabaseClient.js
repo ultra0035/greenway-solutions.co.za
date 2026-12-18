@@ -7,7 +7,7 @@
 // Surfaces exact HTTP/Supabase error messages so saves NEVER fail silently.
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const VALID_PLATFORMS = new Set(['Google Maps', 'TikTok', 'Facebook', 'Manual']);
+const VALID_PLATFORMS = new Set(['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual']);
 const VALID_HEAT = new Set(['Hot', 'Warm', 'Cold']);
 const VALID_STAGES = new Set([
   'Uncontacted',

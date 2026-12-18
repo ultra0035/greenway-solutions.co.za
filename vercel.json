@@ -3,7 +3,9 @@
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/$1" },
-    { "source": "/portal/(.*)", "destination": "/index.html" },
-    { "source": "/((?!api/|js/|styles\\.css|index\\.html).*)", "destination": "/index.html" }
+    { "source": "/admin", "destination": "/admin.html" },
+    { "source": "/admin/(.*)", "destination": "/admin.html" },
+    { "source": "/portal/(.*)", "destination": "/admin.html" },
+    { "source": "/((?!api/|js/|img/|styles\\.css|site\\.css|index\\.html|admin\\.html).*)", "destination": "/index.html" }
   ]
 }

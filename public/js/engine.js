@@ -836,8 +836,8 @@ export function computeAnalytics(state, nowDate = new Date()) {
     }))
     .sort((a, b) => b.total - a.total || a.niche.localeCompare(b.niche));
 
-  // Source Attribution (Google Maps, TikTok, Facebook, Manual)
-  const sourceStats = ['Google Maps', 'TikTok', 'Facebook', 'Manual']
+  // Source Attribution (Website, Google Maps, TikTok, Facebook, Manual)
+  const sourceStats = ['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual']
     .map((platform) => {
       const list = contacts.filter((c) => c.platform === platform);
       const contacted = list.filter((c) => c.stage !== 'Uncontacted').length;
@@ -853,7 +853,7 @@ export function computeAnalytics(state, nowDate = new Date()) {
         pipelineZar: list.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0),
       };
     })
-    .filter((s) => s.total > 0 || s.platform === 'Google Maps' || s.platform === 'TikTok' || s.platform === 'Facebook');
+    .filter((s) => s.total > 0 || s.platform === 'Website' || s.platform === 'Google Maps' || s.platform === 'TikTok');
 
   // Actionable Founder Advice Engine (driven strictly by manual stage tracking!)
   const adviceItems = [];

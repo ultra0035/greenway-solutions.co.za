@@ -103,6 +103,7 @@ export function renderContacts() {
         </select>
         <select class="select" id="contacts-platform" style="width:155px">
           <option value="All" ${platformFilter === 'All' ? 'selected' : ''}>All Sources</option>
+          <option value="Website" ${platformFilter === 'Website' ? 'selected' : ''}>Website</option>
           <option value="Google Maps" ${platformFilter === 'Google Maps' ? 'selected' : ''}>Google Maps</option>
           <option value="TikTok" ${platformFilter === 'TikTok' ? 'selected' : ''}>TikTok</option>
           <option value="Facebook" ${platformFilter === 'Facebook' ? 'selected' : ''}>Facebook</option>
@@ -258,7 +259,7 @@ export function openContactModal(existing = null) {
         <div class="field"><label>Industry / Niche *</label><input class="input" name="industry" value="${esc(c.industry)}" required placeholder="e.g. Plumber, Laundromat, Dog Groomer" /></div>
         <div class="field"><label>Lead Source</label>
           <select class="select" name="platform">
-            ${['Google Maps', 'TikTok', 'Facebook', 'Manual'].map((p) => `<option ${c.platform === p ? 'selected' : ''}>${p}</option>`).join('')}
+            ${['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual'].map((p) => `<option ${c.platform === p ? 'selected' : ''}>${p}</option>`).join('')}
           </select>
         </div>
 
