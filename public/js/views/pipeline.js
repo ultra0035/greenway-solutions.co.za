@@ -2,7 +2,7 @@
 // Drag-and-drop, 1-click Advance, Offer-stage ZAR Deal Value prompt, and 4-day UNSENT follow-up badges.
 // Moving a lead to Won converts directly into Client + Once-Off Staged Project or Monthly Retainer.
 
-import { PIPELINE_STAGES, isStagePriced, esc, formatZar, formatCompact, stageBadgeClass, daysSince, todayIso } from '../data.js';
+import { PIPELINE_STAGES, isStagePriced, applyStageTimestamps, esc, formatZar, formatCompact, stageBadgeClass, daysSince, todayIso } from '../data.js';
 import { computeAnalytics, runFourDayFollowUpCheck } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, openModal, showToast } from '../store.js';
@@ -44,19 +44,20 @@ export function openSetOfferValueModal(contact, targetStage = contact.stage, aft
         const fd = new FormData(form);
         const dealValueZar = Math.max(0, Number(fd.get('dealValueZar')) || 0);
         const notes = String(fd.get('notes') || '').trim();
+        const nowIso = new Date().toISOString();
         store.update((s) => ({
           ...s,
           contacts: s.contacts.map((c) =>
-            c.id === contact.id ? { ...c, stage: targetStage, dealValueZar, notes } : c
+            c.id === contact.id ? applyStageTimestamps(c, targetStage, nowIso, { dealValueZar, notes }) : c
           ),
           automationLog: [
-            { id: `al_${Date.now()}`, timestamp: new Date().toISOString(), text: `${contact.company} priced at ${formatZar(dealValueZar)} in ${targetStage}.` },
+            { id: `al_${Date.now()}`, timestamp: nowIso, text: `${contact.company} priced at ${formatZar(dealValueZar)} in ${targetStage}.` },
             ...(s.automationLog || []),
           ].slice(0, 40),
         }));
         close();
         showToast(`Set ${contact.company} offer value to ${formatZar(dealValueZar)}`);
-        if (typeof afterSave === 'function') afterSave({ ...contact, stage: targetStage, dealValueZar, notes });
+        if (typeof afterSave === 'function') afterSave(applyStageTimestamps(contact, targetStage, nowIso, { dealValueZar, notes }));
       });
     },
   });
@@ -84,7 +85,7 @@ export function openWonConversionModal(contact) {
         <div class="field"><label>Admin / Onboarding Fee (ZAR)</label><input class="input mono" type="number" name="adminOnboardFeeZar" value="2500" /></div>
         <div class="field"><label>Software Setup Fee (ZAR)</label><input class="input mono" type="number" name="softwareSetupFeeZar" value="0" /></div>
         <div class="field" id="won-proj-fee-wrap"><label>Project Fee — Paid in Stages (ZAR)</label><input class="input mono" type="number" name="projectFeeZar" value="${contact.dealValueZar || 25000}" /></div>
-        <div class="field" id="won-monthly-fee-wrap" style="display:none"><label>Monthly Retainer Fee (ZAR / mo)</label><input class="input mono" type="number" name="monthlyFeeZar" value="7500" /></div>
+        <div class="field" id="won-monthly-fee-wrap" style="display:none"><label>Monthly Retainer Fee (ZAR / mo)</label><input class="input mono" type="number" name="monthlyFeeZar" value="8000" /></div>
         <div class="field"><label>Target Delivery / Start</label><input class="input mono" type="date" name="targetEndDate" value="${todayIso()}" /></div>
       </form>
     `,
@@ -187,16 +188,13 @@ function moveContactToStage(contactId, targetStage) {
     ...s,
     contacts: s.contacts.map((c) =>
       c.id === contactId
-        ? {
-            ...c,
-            stage: targetStage,
-            stageChangedAt: nowIso,
+        ? applyStageTimestamps(c, targetStage, nowIso, {
             lastOutboundAt: isOutreachStage ? nowIso : c.lastOutboundAt,
             lastInboundAt: targetStage === 'Replied' ? nowIso : c.lastInboundAt,
             outboundCount: isOutreachStage
               ? Math.max(c.outboundCount || 0, targetStage === '1st Outreach' ? 1 : targetStage === '2nd Outreach' ? 2 : 3)
               : c.outboundCount,
-          }
+          })
         : c
     ),
     automationLog: [

@@ -9,6 +9,15 @@ import {
   PIPELINE_STAGES,
   SA_VAT_THRESHOLD_ZAR,
   FOLLOWUP_DAYS,
+  STUCK_DAYS_THRESHOLD,
+  GROWTH_TARGETS,
+  LEAD_ORIGINS,
+  OFFER_VARIANTS,
+  getLeadOriginLabel,
+  getOfferVariantLabel,
+  inferLeadOrigin,
+  recommendOfferVariant,
+  applyStageTimestamps,
   calculateProjectCommercials,
   daysSince,
   formatCompact,
@@ -488,7 +497,7 @@ export function getLeadDueStatus(contact, nowDate = new Date()) {
  * Builds personalized 1st Outreach, 2nd Outreach, and 3rd Outreach messages
  * directly from scraped Google Maps / TikTok / Facebook lead intelligence.
  */
-export function generateOutreachSequence(contact, channel = 'whatsapp') {
+export function generateOutreachSequence(contact, channel = 'whatsapp', offerVariantOverride = '') {
   if (!contact) return { first: null, second: null, third: null };
   const rawName = (contact.name || '').trim();
   const rawCompany = (contact.company || '').trim();
@@ -506,6 +515,7 @@ export function generateOutreachSequence(contact, channel = 'whatsapp') {
   const diySite = flags.includes('DIY / Free Site') || (contact.website && DIY_SITE_RE.test(contact.website));
   const open24h = /24\s*hour/i.test(String(contact.businessHours || ''));
   const snippet = contact.reviewSnippet ? String(contact.reviewSnippet).trim() : '';
+  const offerVariant = offerVariantOverride || recommendOfferVariant(contact);
 
   // Pick the strongest personalized hook from the scraped data
   let hookSentence = '';
@@ -520,57 +530,75 @@ export function generateOutreachSequence(contact, channel = 'whatsapp') {
   }
 
   let gapPitch = '';
-  if (runningAds) {
-    gapPitch = `I noticed you're already running Google Ads — we help SA ${industry} teams convert more of those paid clicks into direct WhatsApp bookings & quotes with a fast, high-converting landing flow.`;
+  const offerTone = getOfferVariantLabel(offerVariant);
+  let ctaLine = `Want me to send it over for ${company}?`;
+
+  if (offerVariant === 'mockup_free') {
+    gapPitch = `Saw ${company} has${rating ? ` ${rating.toFixed(1)}★` : ''}${reviews ? ` from ${reviews} reviews` : ' strong local reviews'} but no website to click — I'll mock up your homepage free in 48 hours. If you like it we build it, if not, keep the design.`;
+    ctaLine = `Want me to mock up a free homepage for ${company}?`;
+  } else if (offerVariant === 'emergency_page') {
+    gapPitch = `I can mock up an emergency-call page for ${company} with a tap-to-WhatsApp "call now" button and the areas you serve${locTxt} — free to look at in 48 hours.`;
+    ctaLine = `Should I put that free mockup together for ${company}?`;
+  } else if (offerVariant === 'ads_audit') {
+    gapPitch = `You're paying for clicks on Google Ads — where do they land, and what happens next? I'll send a free 1-page landing-page audit showing what's leaking calls.`;
+    ctaLine = `Want the free 1-page ads audit for ${company}?`;
+  } else if (offerVariant === 'audit_free') {
+    gapPitch = `I noticed ${company}'s current site${diySite ? ' is on a starter/DIY link' : ''} and found 3 things likely costing you calls — happy to send a free 1-page audit.`;
+    ctaLine = `Want the free 1-page audit for ${company}?`;
+  } else if (offerVariant === 'reputation_mockup') {
+    gapPitch = `You have ${reviews ? `${reviews} reviews` : 'great reviews'}, but visitors tapping your link don't see that trust upfront — I'll mock up a page built around your reviews free in 48 hours.`;
+    ctaLine = `Keen to see that free reputation mockup for ${company}?`;
+  } else if (offerVariant === 'retainer_pitch') {
+    gapPitch = `Now that ${company}'s site is live and tracking, here is what monthly SEO, tracking, and conversion improvements (from R8,000/mo) would add.`;
+    ctaLine = `Want to jump on a quick 15-min call to walk through it?`;
+  } else if (runningAds) {
+    gapPitch = `I noticed you're already running Google Ads — we help SA ${industry} teams convert more paid clicks into direct WhatsApp bookings & quotes.`;
   } else if (noWeb) {
-    gapPitch = `I noticed you don't have a dedicated website capturing Google & WhatsApp leads yet — we build fast, client-ready websites & lead systems in ZAR (no VAT) for growing SA businesses.`;
-  } else if (diySite) {
-    gapPitch = `I saw your current site is on a starter builder link — upgrading to a custom, fast-loading site with instant WhatsApp quote capture usually lifts inquiries quickly without extra ad spend.`;
-  } else if (rating > 0 && rating < 4.2) {
-    gapPitch = `We help SA ${industry} teams capture more 5-star customer reviews and turn website visitors straight into WhatsApp bookings.`;
+    gapPitch = `I noticed you don't have a dedicated website capturing Google & WhatsApp leads yet — I'll mock up your homepage free in 48 hours.`;
   } else {
     gapPitch = `Spotted 2 quick upgrades on your online inquiry flow that could bring ${company} more direct bookings & quotes without spending extra on ads.`;
   }
 
   if (channel === 'email') {
     return {
+      offerVariant,
       first: {
         stage: '1st Outreach',
         label: '1st Outreach · Personalized Opener',
-        tone: runningAds ? 'Google Ads ROI hook' : noWeb ? 'No-website opportunity' : 'Scraped review hook',
+        tone: offerTone,
         subject: `Quick idea for ${company}${locTxt ? ` (${contact.location.split(',')[0]})` : ''}`,
-        body: `${greeting},\n\nFounder of Greenway Solutions here (bringing ideas to life for growing South African businesses).\n\n${hookSentence} ${gapPitch}\n\nMind if I send a quick 2-minute breakdown tailored for ${company}?\n\nKind regards,\nFounder · Greenway Solutions`,
+        body: `${greeting},\n\nAaron from Greenway Solutions here.\n\n${hookSentence} ${gapPitch}\n\n${ctaLine}\n\nKind regards,\nAaron · Greenway Solutions`,
       },
       second: {
         stage: '2nd Outreach',
-        label: '2nd Outreach · 4-Day Value Follow-Up',
-        tone: 'Warm 4-day bump',
+        label: '2nd Outreach · Value Follow-Up',
+        tone: 'Warm follow-up bump',
         subject: `Re: Quick idea for ${company}`,
-        body: `${greeting},\n\nJust floating my earlier note back to the top in case it was a busy week at ${company}.\n\n${noWeb ? `Even a clean 1-page site + instant WhatsApp quote button can capture people searching for a ${industry}${locTxt} right now.` : `Happy to send over the 2 quick wins I spotted for ${company} — no call needed unless you find them useful.`}\n\nWorth sending over?\n\nBest regards,\nFounder · Greenway Solutions`,
+        body: `${greeting},\n\nJust floating my earlier note back to the top in case it was a busy week at ${company}.\n\n${noWeb ? `Still happy to put together that free 48-hour homepage mockup for ${company} — zero obligation.` : `Still happy to send over the free 1-page audit with top 3 fixes for ${company} — no call needed unless you find it useful.`}\n\nWorth sending over?\n\nBest regards,\nAaron · Greenway Solutions`,
       },
       third: {
         stage: '3rd Outreach',
         label: '3rd Outreach · Polite Loop-Closer',
         tone: 'Low-friction breakup',
         subject: `Should I close the loop for ${company}?`,
-        body: `${greeting},\n\nDon't want to crowd your inbox — should I close the loop on ${company} for now, or is upgrading your online lead flow something on your radar for next month?\n\nWishing you a great week ahead,\nFounder · Greenway Solutions`,
+        body: `${greeting},\n\nDon't want to crowd your inbox — should I close the loop on ${company} for now, or is upgrading your online lead flow something on your radar for next month?\n\nWishing you a great week ahead,\nAaron · Greenway Solutions`,
       },
     };
   }
 
-  // WhatsApp messages (crisp, human, 2–3 sentences)
   return {
+    offerVariant,
     first: {
       stage: '1st Outreach',
       label: '1st Outreach · Personalized Opener',
-      tone: runningAds ? 'Google Ads ROI hook' : noWeb ? 'No-website opportunity' : 'Scraped review hook',
-      body: `${greeting}! ${hookSentence} ${gapPitch} Mind if I share a quick 2-min idea for ${company}?`,
+      tone: offerTone,
+      body: `${greeting}! ${hookSentence} ${gapPitch} ${ctaLine}`,
     },
     second: {
       stage: '2nd Outreach',
-      label: '2nd Outreach · 4-Day Value Follow-Up',
-      tone: 'Warm 4-day bump',
-      body: `${greeting} — just bumping my earlier message about ${company} in case it got buried this week. ${noWeb ? `Still happy to show you how a clean site + instant WhatsApp quote button could pull in more ${industry} leads${locTxt}.` : `Still keen for me to send over those 2 quick lead-flow wins for ${company}?`}`,
+      label: '2nd Outreach · Value Follow-Up',
+      tone: 'Warm follow-up bump',
+      body: `${greeting} — just bumping my earlier message about ${company} in case it got buried. ${noWeb ? `Still happy to mock up a free homepage for ${company} in 48 hours (keep the design either way).` : `Still keen for me to send over that free 1-page audit for ${company}?`}`,
     },
     third: {
       stage: '3rd Outreach',
@@ -677,13 +705,10 @@ export function logManualOutbound(state, { contactId, channel = 'whatsapp', body
     messages: [...state.messages, msg],
     contacts: state.contacts.map((c) =>
       c.id === contactId
-        ? {
-            ...c,
-            stage: nextStage,
-            stageChangedAt: sentAt,
+        ? applyStageTimestamps(c, nextStage, sentAt, {
             outboundCount: (c.outboundCount || 0) + 1,
             lastOutboundAt: sentAt,
-          }
+          })
         : c
     ),
     automationLog: [
@@ -712,7 +737,7 @@ export function logCustomerReply(state, { contactId, channel = 'whatsapp', body,
     ...state,
     messages: [...state.messages, msg],
     contacts: state.contacts.map((c) =>
-      c.id === contactId ? { ...c, lastInboundAt: sentAt } : c
+      c.id === contactId ? { ...c, lastInboundAt: sentAt, firstReplyAt: c.firstReplyAt || sentAt } : c
     ),
   };
 }
@@ -749,6 +774,8 @@ export function calculateInvoiceTotalZar(invoice) {
 }
 
 const REPLIED_OR_BEYOND = new Set(['Replied', 'Call', 'Interested', 'Offer', 'Booked Meeting', 'Won']);
+const MEETING_OR_BEYOND = new Set(['Booked Meeting', 'Won']);
+const OFFER_OR_BEYOND = new Set(['Offer', 'Booked Meeting', 'Won']);
 
 function normalizeNicheName(raw) {
   const s = String(raw || '').trim();
@@ -756,17 +783,99 @@ function normalizeNicheName(raw) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+function computeMedian(values) {
+  const nums = values.filter((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0).sort((a, b) => a - b);
+  if (!nums.length) return { value: null, n: 0 };
+  const mid = Math.floor(nums.length / 2);
+  const med = nums.length % 2 === 1 ? nums[mid] : (nums[mid - 1] + nums[mid]) / 2;
+  return { value: Math.round(med * 10) / 10, n: nums.length };
+}
+
+function diffDaysBetween(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const a = new Date(startIso).getTime();
+  const b = new Date(endIso).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return (b - a) / (1000 * 60 * 60 * 24);
+}
+
+function diffHoursBetween(startIso, endIso) {
+  if (!startIso || !endIso) return null;
+  const a = new Date(startIso).getTime();
+  const b = new Date(endIso).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b) || b < a) return null;
+  return (b - a) / (1000 * 60 * 60);
+}
+
+function isWithinLastDays(iso, days, nowDate) {
+  if (!iso) return false;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const diff = (nowDate.getTime() - d.getTime()) / (1000 * 60 * 60 * 24);
+  return diff >= -0.1 && diff <= days;
+}
+
+function buildSegmentRow(key, label, list, minSample = GROWTH_TARGETS.minSampleSize) {
+  const total = list.length;
+  const uncontacted = list.filter((c) => c.stage === 'Uncontacted').length;
+  const contacted = list.filter((c) => c.stage !== 'Uncontacted' || Boolean(c.firstContactedAt) || (c.outboundCount || 0) > 0).length;
+  const replied = list.filter((c) => REPLIED_OR_BEYOND.has(c.stage) || Boolean(c.firstReplyAt)).length;
+  const meetings = list.filter((c) => MEETING_OR_BEYOND.has(c.stage) || Boolean(c.meetingAt)).length;
+  const offers = list.filter((c) => OFFER_OR_BEYOND.has(c.stage) || Boolean(c.offerAt)).length;
+  const won = list.filter((c) => c.stage === 'Won' || Boolean(c.wonAt)).length;
+  const replyPct = contacted ? Math.round((replied / contacted) * 100) : 0;
+  const meetingPct = contacted ? Math.round((meetings / contacted) * 100) : 0;
+  const winPct = contacted ? Math.round((won / contacted) * 100) : 0;
+  const pipelineZar = list.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+
+  return {
+    key,
+    label,
+    total,
+    uncontacted,
+    contacted,
+    replied,
+    meetings,
+    offers,
+    won,
+    replyPct,
+    meetingPct,
+    winPct,
+    replyDenom: `${replied} of ${contacted}`,
+    meetingDenom: `${meetings} of ${contacted}`,
+    winDenom: `${won} of ${contacted}`,
+    pipelineZar,
+    tooEarly: contacted < minSample,
+  };
+}
+
 /**
- * Computes manual stage progression analytics, 4-day follow-up advice, Industry/Niche summaries,
- * lead source attribution, and ZAR Non-VAT financials (excludes WhatsApp/Email response rates).
+ * Statistics-Team Funnel & Analytics Engine:
+ * - Cold-outreach-only funnel (strictly excludes existing_client!) with explicit denominators & n<30 honesty flags
+ * - Weekly Scoreboard vs R60k/mo (R30k once-off + R30k MRR)
+ * - Segment matrices: By Niche, By Batch, By Offer Variant (locked until >=30 sends each), By Signal
+ * - Speed metrics (medians to reply, meeting, close, and inbound speed-to-lead)
+ * - Stuck leads sorted worst-first (>7d flagged)
+ * - Revenue per Source (by lead_origin & channel)
+ * - Stage-Weighted Forecast (Offer & Booked Meeting stages ONLY)
  */
 export function computeAnalytics(state, nowDate = new Date()) {
   const contacts = state.contacts || [];
+  const clients = state.clients || [];
   const invoices = state.invoices || [];
   const projects = state.projects || [];
+  const messages = state.messages || [];
+  const meetingsList = state.meetings || [];
+  const minSample = GROWTH_TARGETS.minSampleSize;
+
+  // Resolve origin cleanly for every contact
+  const enrichedContacts = contacts.map((c) => ({
+    ...c,
+    _origin: inferLeadOrigin(c, clients),
+  }));
 
   const stageCounts = PIPELINE_STAGES.map((stage) => {
-    const inStage = contacts.filter((c) => c.stage === stage);
+    const inStage = enrichedContacts.filter((c) => c.stage === stage);
     return {
       stage,
       count: inStage.length,
@@ -774,17 +883,17 @@ export function computeAnalytics(state, nowDate = new Date()) {
     };
   });
 
-  const uncontactedCount = contacts.filter((c) => c.stage === 'Uncontacted').length;
-  const contactedContacts = contacts.filter((c) => c.stage !== 'Uncontacted');
+  const uncontactedCount = enrichedContacts.filter((c) => c.stage === 'Uncontacted').length;
+  const contactedContacts = enrichedContacts.filter((c) => c.stage !== 'Uncontacted');
   const contactedCount = contactedContacts.length;
-  const inOutreachCount = contacts.filter((c) => ['1st Outreach', '2nd Outreach', '3rd Outreach'].includes(c.stage)).length;
-  const repliedContacts = contacts.filter((c) => REPLIED_OR_BEYOND.has(c.stage));
+  const inOutreachCount = enrichedContacts.filter((c) => ['1st Outreach', '2nd Outreach', '3rd Outreach'].includes(c.stage)).length;
+  const repliedContacts = enrichedContacts.filter((c) => REPLIED_OR_BEYOND.has(c.stage));
   const repliedCount = repliedContacts.length;
-  const repliedStageOnlyCount = contacts.filter((c) => c.stage === 'Replied').length;
+  const repliedStageOnlyCount = enrichedContacts.filter((c) => c.stage === 'Replied').length;
   const manualReplyRatePct = contactedCount ? Math.round((repliedCount / contactedCount) * 100) : 0;
 
-  // Non-destructive 4-day follow-up due queue
-  const dueLeads = contacts
+  // Non-destructive follow-up due queue
+  const dueLeads = enrichedContacts
     .map((c) => ({ contact: c, ...getLeadDueStatus(c, nowDate) }))
     .filter((x) => x.isDue)
     .sort((a, b) => (b.daysInStage || 0) - (a.daysInStage || 0));
@@ -792,25 +901,80 @@ export function computeAnalytics(state, nowDate = new Date()) {
   const due3rdCount = dueLeads.filter((d) => d.nextStage === '3rd Outreach').length;
   const dueTotalCount = dueLeads.length;
 
-  const activePipelineZar = contacts
+  const activePipelineZar = enrichedContacts
     .filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted')
     .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
 
-  const offerStageZar = contacts
+  const offerStageZar = enrichedContacts
     .filter((c) => c.stage === 'Offer' || c.stage === 'Booked Meeting')
     .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
 
-  const wonRevenueZar = contacts
+  const wonRevenueZar = enrichedContacts
     .filter((c) => c.stage === 'Won')
     .reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
 
-  const wonCount = contacts.filter((c) => c.stage === 'Won').length;
-  const closedCount = contacts.filter((c) => c.stage === 'Won' || c.stage === 'Lost / Ghosted').length;
+  const wonCount = enrichedContacts.filter((c) => c.stage === 'Won').length;
+  const closedCount = enrichedContacts.filter((c) => c.stage === 'Won' || c.stage === 'Lost / Ghosted').length;
   const winRatePct = closedCount ? Math.round((wonCount / closedCount) * 100) : 0;
 
-  // Industry / Niche Summary (e.g. Plumber = 38, Laundromat = 6, Dog Groomer = 10)
+  // ---------- 1. COLD-OUTREACH-ONLY FUNNEL (strictly excludes existing_client!) ----------
+  const existingClientContacts = enrichedContacts.filter((c) => c._origin === 'existing_client');
+  const coldPool = enrichedContacts.filter((c) => c._origin === 'cold_outreach');
+  const nonExistingPool = enrichedContacts.filter((c) => c._origin !== 'existing_client');
+
+  const coldSent = coldPool.filter((c) => c.stage !== 'Uncontacted' || Boolean(c.firstContactedAt) || (c.outboundCount || 0) > 0);
+  const coldReplied = coldSent.filter((c) => REPLIED_OR_BEYOND.has(c.stage) || Boolean(c.firstReplyAt));
+  const coldMeetings = coldSent.filter((c) => MEETING_OR_BEYOND.has(c.stage) || Boolean(c.meetingAt));
+  const coldOffers = coldSent.filter((c) => c.stage === 'Offer' || c.stage === 'Won' || Boolean(c.offerAt));
+  const coldWon = coldSent.filter((c) => c.stage === 'Won' || Boolean(c.wonAt));
+
+  const funnelStepsRaw = [
+    { key: 'sent', label: 'Sent (Cold Outreach)', count: coldSent.length, denom: coldPool.length, denomLabel: 'cold leads' },
+    { key: 'replied', label: 'Replied', count: coldReplied.length, denom: coldSent.length, denomLabel: 'sent' },
+    { key: 'meeting', label: 'Meeting Booked', count: coldMeetings.length, denom: coldSent.length, denomLabel: 'sent' },
+    { key: 'offer', label: 'Offer Sent', count: coldOffers.length, denom: coldSent.length, denomLabel: 'sent' },
+    { key: 'won', label: 'Won', count: coldWon.length, denom: coldSent.length, denomLabel: 'sent' },
+  ];
+
+  const coldFunnel = {
+    totalColdLeads: coldPool.length,
+    uncontactedCold: coldPool.filter((c) => c.stage === 'Uncontacted').length,
+    excludedExistingClientCount: existingClientContacts.length,
+    inboundWebsiteCount: enrichedContacts.filter((c) => c._origin === 'inbound_website').length,
+    referralCount: enrichedContacts.filter((c) => c._origin === 'referral').length,
+    steps: funnelStepsRaw.map((st, idx) => {
+      const pct = st.denom > 0 ? Math.min(100, Math.round((st.count / st.denom) * 100)) : 0;
+      return {
+        key: st.key,
+        label: st.label,
+        count: st.count,
+        prevCount: st.denom,
+        conversionPct: pct,
+        fromSentPct: pct,
+        denominatorText: `${st.count} of ${st.denom}`,
+        fromSentText: idx === 0 ? `${st.count} of ${st.denom} cold` : `${st.count} of ${coldSent.length} sent`,
+        sampleSize: st.denom,
+        tooEarly: st.denom < minSample,
+      };
+    }),
+  };
+
+  // ---------- 2. SEGMENT BREAKDOWNS (By Niche, By Batch, By Offer Variant, By Signal) ----------
+  // Note: Cold/non-existing pool used for outreach conversion rates so existing clients never distort cold %!
+  const nicheColdMap = new Map();
+  for (const c of nonExistingPool) {
+    const niche = normalizeNicheName(c.industry);
+    const arr = nicheColdMap.get(niche) || [];
+    arr.push(c);
+    nicheColdMap.set(niche, arr);
+  }
+  const byNiche = [...nicheColdMap.entries()]
+    .map(([niche, list]) => buildSegmentRow(niche, niche, list, minSample))
+    .sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+
+  // Keep backward-compatible nicheStats (all contacts for total counts & CRM filtering)
   const nicheMap = new Map();
-  for (const c of contacts) {
+  for (const c of enrichedContacts) {
     const niche = normalizeNicheName(c.industry);
     const entry = nicheMap.get(niche) || {
       niche,
@@ -833,13 +997,242 @@ export function computeAnalytics(state, nowDate = new Date()) {
     .map((n) => ({
       ...n,
       replyRatePct: n.contacted ? Math.round((n.replied / n.contacted) * 100) : 0,
+      tooEarly: n.contacted < minSample,
     }))
     .sort((a, b) => b.total - a.total || a.niche.localeCompare(b.niche));
+
+  // By Batch (CSV import batches)
+  const batchMap = new Map();
+  for (const c of nonExistingPool) {
+    const bKey = c.batchId ? c.batchId : `unbatched_${(c.saveDate || 'unknown').slice(0, 7)}`;
+    const bLabel = c.batchId
+      ? `${c.batchId}${c.batchDate ? ` (${c.batchDate})` : ''}`
+      : `Unbatched (${(c.saveDate || 'Legacy').slice(0, 7)})`;
+    const entry = batchMap.get(bKey) || { label: bLabel, list: [] };
+    entry.list.push(c);
+    batchMap.set(bKey, entry);
+  }
+  const byBatch = [...batchMap.entries()]
+    .map(([k, v]) => buildSegmentRow(k, v.label, v.list, minSample))
+    .sort((a, b) => b.total - a.total);
+
+  // By Offer Variant (strictly cold / non-existing outreach; locked from winner comparison until >=30 sends each!)
+  const offerMap = new Map();
+  for (const c of nonExistingPool) {
+    const ov = c.offerVariant || 'unassigned';
+    const arr = offerMap.get(ov) || [];
+    arr.push(c);
+    offerMap.set(ov, arr);
+  }
+  const byOfferVariant = [...offerMap.entries()]
+    .map(([ov, list]) => buildSegmentRow(ov, ov === 'unassigned' ? 'Unassigned (Tag in Outreach Desk)' : getOfferVariantLabel(ov), list, minSample))
+    .sort((a, b) => b.contacted - a.contacted || b.total - a.total);
+  const qualifiedOfferVariants = byOfferVariant.filter((v) => v.key !== 'unassigned' && v.contacted >= minSample);
+  const canCompareVariants = qualifiedOfferVariants.length >= 2;
+
+  // By Signal (No Website, DIY / Free Site, Running Google Ads, High Reviews 50+, WhatsApp Ready)
+  const TRACKED_SIGNALS = ['No Website', 'DIY / Free Site', 'Running Google Ads', 'High Reviews (50+)', 'WhatsApp Ready'];
+  const bySignal = TRACKED_SIGNALS.map((sig) => {
+    const matching = nonExistingPool.filter((c) => {
+      const flags = Array.isArray(c.opportunityFlags) ? c.opportunityFlags : [];
+      if (flags.includes(sig)) return true;
+      if (sig === 'No Website') return !c.website || !String(c.website).trim();
+      if (sig === 'High Reviews (50+)') return Number(c.reviewCount) >= 50;
+      if (sig === 'WhatsApp Ready') return Boolean(c.phone && String(c.phone).trim());
+      return false;
+    });
+    return buildSegmentRow(sig, sig, matching, minSample);
+  });
+
+  // ---------- 3. SPEED METRICS (Medians + Sample Counts) ----------
+  const replyDurations = [];
+  const meetingDurations = [];
+  const closeDurations = [];
+  const inboundHours = [];
+
+  for (const c of enrichedContacts) {
+    const startCold = c.firstContactedAt || c.lastOutboundAt || null;
+    if (c._origin === 'inbound_website') {
+      const inboundStart = c.lastInboundAt || (c.saveDate ? `${c.saveDate}T09:00:00Z` : null);
+      if (inboundStart && c.firstContactedAt) {
+        const hrs = diffHoursBetween(inboundStart, c.firstContactedAt);
+        if (hrs !== null) inboundHours.push(hrs);
+      }
+    }
+    if (startCold && c.firstReplyAt) {
+      const d = diffDaysBetween(startCold, c.firstReplyAt);
+      if (d !== null) replyDurations.push(d);
+    }
+    if (startCold && c.meetingAt) {
+      const d = diffDaysBetween(startCold, c.meetingAt);
+      if (d !== null) meetingDurations.push(d);
+    }
+    if (startCold && c.wonAt) {
+      const d = diffDaysBetween(startCold, c.wonAt);
+      if (d !== null) closeDurations.push(d);
+    }
+  }
+
+  const speedMetrics = {
+    medianDaysToReply: computeMedian(replyDurations),
+    medianDaysToMeeting: computeMedian(meetingDurations),
+    medianDaysToClose: computeMedian(closeDurations),
+    medianInboundHours: computeMedian(inboundHours),
+  };
+
+  // ---------- 4. STUCK LEADS (Open Leads Sorted Worst First by Days in Current Stage) ----------
+  const stuckLeads = enrichedContacts
+    .filter((c) => c.stage !== 'Won' && c.stage !== 'Lost / Ghosted')
+    .map((c) => {
+      const refIso = c.stageChangedAt || c.lastOutboundAt || (c.saveDate ? `${c.saveDate}T08:00:00Z` : null);
+      const dInStage = refIso ? (daysSince(refIso, nowDate) ?? 0) : 0;
+      return {
+        id: c.id,
+        company: c.company || c.name || 'Lead',
+        name: c.name || '',
+        industry: normalizeNicheName(c.industry),
+        stage: c.stage,
+        origin: c._origin,
+        originLabel: getLeadOriginLabel(c._origin),
+        batchId: c.batchId || '',
+        offerVariant: c.offerVariant || '',
+        daysInStage: dInStage,
+        isOver7Days: dInStage >= STUCK_DAYS_THRESHOLD,
+      };
+    })
+    .sort((a, b) => b.daysInStage - a.daysInStage || a.company.localeCompare(b.company));
+
+  // ---------- 5. FINANCIALS, WEEKLY SCOREBOARD & REVENUE PER SOURCE ----------
+  let collectedZar = 0;
+  let pendingZar = 0;
+  let overdueZar = 0;
+  let collectedThisWeekZar = 0;
+  let collectedOnceOffThisMonthZar = 0;
+  let collectedRetainerThisMonthZar = 0;
+  const currentMonthKey = nowDate.toISOString().slice(0, 7);
+  const monthlyMap = new Map();
+
+  // Map clients -> contacts for Revenue per Source attribution
+  const contactById = new Map(enrichedContacts.map((c) => [c.id, c]));
+  const clientById = new Map(clients.map((cl) => [cl.id, cl]));
+  const revByOriginMap = new Map(LEAD_ORIGINS.map((o) => [o.id, { origin: o.id, label: o.label, collectedZar: 0, invoiceCount: 0 }]));
+  const revByChannelMap = new Map(
+    ['Google Maps', 'Website', 'TikTok', 'Facebook', 'Manual'].map((ch) => [ch, { channel: ch, collectedZar: 0, invoiceCount: 0 }])
+  );
+
+  for (const inv of invoices) {
+    const total = calculateInvoiceTotalZar(inv);
+    if (inv.status === 'Paid') {
+      collectedZar += total;
+      const paidIso = inv.paidDate || inv.issueDate || todayIso();
+      const monthKey = paidIso.slice(0, 7);
+      const isRet = Boolean(inv.isRetainerInvoice || inv.retainerId);
+
+      const entry = monthlyMap.get(monthKey) || { month: monthKey, projectZar: 0, retainerZar: 0 };
+      if (isRet) entry.retainerZar += total;
+      else entry.projectZar += total;
+      monthlyMap.set(monthKey, entry);
+
+      if (isWithinLastDays(paidIso, 7, nowDate)) collectedThisWeekZar += total;
+      if (monthKey === currentMonthKey) {
+        if (isRet) collectedRetainerThisMonthZar += total;
+        else collectedOnceOffThisMonthZar += total;
+      }
+
+      // Attribute revenue to contact's lead_origin & platform channel
+      const cl = clientById.get(inv.clientId);
+      const linkedContact =
+        (cl?.contactId ? contactById.get(cl.contactId) : null) ||
+        enrichedContacts.find((c) => cl?.company && c.company?.toLowerCase() === cl.company.toLowerCase());
+
+      const originKey = linkedContact ? linkedContact._origin : 'existing_client';
+      const channelKey = linkedContact?.platform || 'Manual';
+
+      const oBucket = revByOriginMap.get(originKey) || { origin: originKey, label: getLeadOriginLabel(originKey), collectedZar: 0, invoiceCount: 0 };
+      oBucket.collectedZar += total;
+      oBucket.invoiceCount += 1;
+      revByOriginMap.set(originKey, oBucket);
+
+      const chBucket = revByChannelMap.get(channelKey) || { channel: channelKey, collectedZar: 0, invoiceCount: 0 };
+      chBucket.collectedZar += total;
+      chBucket.invoiceCount += 1;
+      revByChannelMap.set(channelKey, chBucket);
+    } else if (inv.status === 'Overdue') {
+      overdueZar += total;
+    } else if (inv.status === 'Sent') {
+      pendingZar += total;
+    }
+  }
+
+  const activeRetainerProjects = projects.filter(
+    (p) => p.billingType === 'monthly_retainer' && p.status === 'Current' && (p.retainerStatus || 'Active') === 'Active'
+  );
+  const mrrZar = activeRetainerProjects.reduce((s, p) => s + (Number(p.monthlyFeeZar) || 0), 0);
+  const onceOffProjects = projects.filter((p) => p.billingType !== 'monthly_retainer' && p.status === 'Current');
+  const activeProjectValueZar = projects
+    .filter((p) => p.status === 'Current')
+    .reduce((s, p) => s + calculateProjectCommercials(p).totalContractZar, 0);
+
+  // Weekly activity counters (trailing 7 days)
+  const sentMsgsWeek = messages.filter((m) => m.direction === 'outbound' && isWithinLastDays(m.sentAt || m.timestamp, 7, nowDate)).length;
+  const contactedThisWeek = enrichedContacts.filter((c) => isWithinLastDays(c.lastOutboundAt || c.firstContactedAt, 7, nowDate)).length;
+  const weeklyMessagesSent = Math.max(sentMsgsWeek, contactedThisWeek);
+  const weeklyReplies = enrichedContacts.filter((c) => c._origin !== 'existing_client' && isWithinLastDays(c.firstReplyAt || c.lastInboundAt, 7, nowDate)).length;
+  const weeklyMeetings = Math.max(
+    enrichedContacts.filter((c) => isWithinLastDays(c.meetingAt, 7, nowDate)).length,
+    meetingsList.filter((m) => isWithinLastDays(m.date, 7, nowDate)).length
+  );
+  const weeklyOffers = enrichedContacts.filter((c) => isWithinLastDays(c.offerAt, 7, nowDate)).length;
+  const weeklyWins = enrichedContacts.filter((c) => isWithinLastDays(c.wonAt, 7, nowDate)).length;
+
+  const weeklyScoreboard = {
+    messagesSent: weeklyMessagesSent,
+    replies: weeklyReplies,
+    meetingsBooked: weeklyMeetings,
+    offersSent: weeklyOffers,
+    wins: weeklyWins,
+    collectedThisWeekZar,
+    collectedOnceOffThisMonthZar,
+    collectedRetainerThisMonthZar,
+    mrrZar,
+    mrrTargetZar: GROWTH_TARGETS.mrrMonthlyZar,
+    onceOffTargetZar: GROWTH_TARGETS.onceOffMonthlyZar,
+    totalTargetZar: GROWTH_TARGETS.totalMonthlyZar,
+    mrrTargetPct: Math.min(100, Math.round((mrrZar / GROWTH_TARGETS.mrrMonthlyZar) * 100)),
+    onceOffTargetPct: Math.min(100, Math.round((collectedOnceOffThisMonthZar / GROWTH_TARGETS.onceOffMonthlyZar) * 100)),
+    totalMonthCollectedZar: collectedOnceOffThisMonthZar + collectedRetainerThisMonthZar,
+    totalTargetPct: Math.min(100, Math.round(((collectedOnceOffThisMonthZar + mrrZar) / GROWTH_TARGETS.totalMonthlyZar) * 100)),
+  };
+
+  // ---------- 6. STAGE-WEIGHTED FORECAST (Offer & Booked Meeting stages ONLY!) ----------
+  const OFFER_WEIGHT = 0.35;
+  const BOOKED_WEIGHT = 0.60;
+  const openOfferLeads = enrichedContacts.filter((c) => c.stage === 'Offer');
+  const openBookedLeads = enrichedContacts.filter((c) => c.stage === 'Booked Meeting');
+  const offerRawZar = openOfferLeads.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+  const bookedRawZar = openBookedLeads.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0);
+  const weightedOfferZar = Math.round(offerRawZar * OFFER_WEIGHT);
+  const weightedBookedZar = Math.round(bookedRawZar * BOOKED_WEIGHT);
+  const weightedTotalZar = weightedOfferZar + weightedBookedZar;
+
+  const forecast = {
+    offerCount: openOfferLeads.length,
+    offerRawZar,
+    offerWeightPct: Math.round(OFFER_WEIGHT * 100),
+    weightedOfferZar,
+    bookedCount: openBookedLeads.length,
+    bookedRawZar,
+    bookedWeightPct: Math.round(BOOKED_WEIGHT * 100),
+    weightedBookedZar,
+    unweightedTotalZar: offerRawZar + bookedRawZar,
+    weightedTotalZar,
+    projectedWithMrrZar: weightedTotalZar + mrrZar,
+  };
 
   // Source Attribution (Website, Google Maps, TikTok, Facebook, Manual)
   const sourceStats = ['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual']
     .map((platform) => {
-      const list = contacts.filter((c) => c.platform === platform);
+      const list = enrichedContacts.filter((c) => c.platform === platform);
       const contacted = list.filter((c) => c.stage !== 'Uncontacted').length;
       const engaged = list.filter((c) => REPLIED_OR_BEYOND.has(c.stage)).length;
       const won = list.filter((c) => c.stage === 'Won').length;
@@ -851,18 +1244,31 @@ export function computeAnalytics(state, nowDate = new Date()) {
         replyRatePct: contacted ? Math.round((engaged / contacted) * 100) : 0,
         won,
         pipelineZar: list.reduce((s, c) => s + (Number(c.dealValueZar) || 0), 0),
+        tooEarly: contacted < minSample,
       };
     })
     .filter((s) => s.total > 0 || s.platform === 'Website' || s.platform === 'Google Maps' || s.platform === 'TikTok');
 
-  // Actionable Founder Advice Engine (driven strictly by manual stage tracking!)
+  // Actionable Founder Advice Engine (honest, sample-size aware!)
   const adviceItems = [];
+  const over7Stuck = stuckLeads.filter((l) => l.isOver7Days);
+  if (over7Stuck.length > 0) {
+    adviceItems.push({
+      id: 'adv_stuck7',
+      priority: 'amber',
+      title: `${over7Stuck.length} lead${over7Stuck.length === 1 ? '' : 's'} stuck over 7 days (worst: ${over7Stuck[0].daysInStage}d)`,
+      detail: `${over7Stuck[0].company} has been in ${over7Stuck[0].stage} for ${over7Stuck[0].daysInStage} days. Rule: no lead waits more than 7 days without a next step.`,
+      actionLabel: 'Clear Stuck Leads →',
+      route: 'inbox',
+      filter: 'due',
+    });
+  }
   if (due2ndCount > 0) {
     adviceItems.push({
       id: 'adv_2nd',
       priority: 'amber',
       title: `Time for 2nd Outreach (${due2ndCount} lead${due2ndCount === 1 ? '' : 's'})`,
-      detail: `${due2ndCount} lead(s) in 1st Outreach hit 4+ days with no stage update. Open Outreach Desk to send their prepared 2nd Outreach follow-up.`,
+      detail: `${due2ndCount} lead(s) in 1st Outreach hit ${FOLLOWUP_DAYS}+ days with no stage update. Open Outreach Desk to send their prepared 2nd Outreach follow-up.`,
       actionLabel: 'Prep 2nd Outreach →',
       route: 'inbox',
       filter: 'due',
@@ -873,7 +1279,7 @@ export function computeAnalytics(state, nowDate = new Date()) {
       id: 'adv_3rd',
       priority: 'amber',
       title: `Time for 3rd Outreach (${due3rdCount} lead${due3rdCount === 1 ? '' : 's'})`,
-      detail: `${due3rdCount} lead(s) in 2nd Outreach crossed 4+ days. Send the polite 3rd Outreach loop-closer or move to Lost / Ghosted.`,
+      detail: `${due3rdCount} lead(s) in 2nd Outreach crossed ${FOLLOWUP_DAYS}+ days. Send the polite 3rd Outreach loop-closer or move to Lost / Ghosted.`,
       actionLabel: 'Prep 3rd Outreach →',
       route: 'inbox',
       filter: 'due',
@@ -895,24 +1301,24 @@ export function computeAnalytics(state, nowDate = new Date()) {
       id: 'adv_uncontacted',
       priority: 'sky',
       title: `${uncontactedCount} Uncontacted lead${uncontactedCount === 1 ? '' : 's'} ready to message`,
-      detail: `Personalized 1st Outreach openers are ready from your scraped lead data — aim to work through 10–15 today.`,
+      detail: `Work focused batches (1 niche + 1 offer + 1 city) before importing any new CSV lists.`,
       actionLabel: 'Start 1st Outreach →',
       route: 'inbox',
       filter: 'uncontacted',
     });
   }
-  const topNiche = [...nicheStats]
-    .filter((n) => n.contacted >= 2 && n.replied > 0)
-    .sort((a, b) => b.replyRatePct - a.replyRatePct || b.replied - a.replied)[0];
-  if (topNiche) {
+  const topReadableNiche = [...byNiche]
+    .filter((n) => n.contacted >= minSample && n.replied > 0)
+    .sort((a, b) => b.replyPct - a.replyPct || b.replied - a.replied)[0];
+  if (topReadableNiche) {
     adviceItems.push({
       id: 'adv_niche',
       priority: 'brand',
-      title: `Top-performing niche: ${topNiche.niche} (${topNiche.replyRatePct}% replied)`,
-      detail: `${topNiche.replied} of ${topNiche.contacted} contacted ${topNiche.niche} leads replied (${topNiche.total} total in CRM). Double down on scraping this niche.`,
-      actionLabel: `View ${topNiche.niche} →`,
+      title: `Proven winning niche: ${topReadableNiche.label} (${topReadableNiche.replyPct}% · ${topReadableNiche.replyDenom})`,
+      detail: `Statistically readable sample (${topReadableNiche.contacted} contacted). Double down on scraping this niche.`,
+      actionLabel: `View ${topReadableNiche.label} →`,
       route: 'contacts',
-      niche: topNiche.niche,
+      niche: topReadableNiche.label,
     });
   }
   if (!adviceItems.length) {
@@ -920,43 +1326,11 @@ export function computeAnalytics(state, nowDate = new Date()) {
       id: 'adv_start',
       priority: 'sky',
       title: 'Import your next Google Maps CSV batch',
-      detail: 'Drop a Google Maps scraper CSV into Lead Sorter to automatically extract locations, ratings, reviews, and personalized 1st Outreach hooks.',
+      detail: 'Drop a Google Maps scraper CSV into Lead Sorter to tag batch_id, signals, and recommended offer variants automatically.',
       actionLabel: 'Open Lead Sorter →',
       route: 'lead-sorter',
     });
   }
-
-  // Financials (ZAR Non-VAT)
-  let collectedZar = 0;
-  let pendingZar = 0;
-  let overdueZar = 0;
-  const monthlyMap = new Map();
-
-  for (const inv of invoices) {
-    const total = calculateInvoiceTotalZar(inv);
-    if (inv.status === 'Paid') {
-      collectedZar += total;
-      const monthKey = (inv.paidDate || inv.issueDate || todayIso()).slice(0, 7);
-      const entry = monthlyMap.get(monthKey) || { month: monthKey, projectZar: 0, retainerZar: 0 };
-      if (inv.isRetainerInvoice || inv.retainerId) entry.retainerZar += total;
-      else entry.projectZar += total;
-      monthlyMap.set(monthKey, entry);
-    } else if (inv.status === 'Overdue') {
-      overdueZar += total;
-    } else if (inv.status === 'Sent') {
-      pendingZar += total;
-    }
-  }
-
-  const activeRetainerProjects = projects.filter(
-    (p) => p.billingType === 'monthly_retainer' && p.status === 'Current' && (p.retainerStatus || 'Active') === 'Active'
-  );
-  const mrrZar = activeRetainerProjects.reduce((s, p) => s + (Number(p.monthlyFeeZar) || 0), 0);
-
-  const onceOffProjects = projects.filter((p) => p.billingType !== 'monthly_retainer' && p.status === 'Current');
-  const activeProjectValueZar = projects
-    .filter((p) => p.status === 'Current')
-    .reduce((s, p) => s + calculateProjectCommercials(p).totalContractZar, 0);
 
   const vatThresholdPct = Math.min(100, Math.round((collectedZar / SA_VAT_THRESHOLD_ZAR) * 1000) / 10);
   const monthlyRevenue = [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month));
@@ -973,7 +1347,7 @@ export function computeAnalytics(state, nowDate = new Date()) {
     due2ndCount,
     due3rdCount,
     dueTotalCount,
-    unsentCount: dueTotalCount, // used cleanly by sidebar/mobile nav badge for due 4d+ outreach!
+    unsentCount: dueTotalCount,
     nicheStats,
     adviceItems,
     activePipelineZar,
@@ -992,5 +1366,23 @@ export function computeAnalytics(state, nowDate = new Date()) {
     vatThresholdPct,
     vatRemainingZar: Math.max(0, SA_VAT_THRESHOLD_ZAR - collectedZar),
     monthlyRevenue,
+    // V5 Statistics-Team Analytics
+    coldFunnel,
+    weeklyScoreboard,
+    segmentBreakdowns: {
+      byNiche,
+      byBatch,
+      byOfferVariant,
+      canCompareVariants,
+      bySignal,
+      minSampleSize: minSample,
+    },
+    speedMetrics,
+    stuckLeads,
+    revenueBySource: {
+      byOrigin: [...revByOriginMap.values()].sort((a, b) => b.collectedZar - a.collectedZar),
+      byChannel: [...revByChannelMap.values()].sort((a, b) => b.collectedZar - a.collectedZar),
+    },
+    forecast,
   };
 }

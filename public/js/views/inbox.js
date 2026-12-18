@@ -4,7 +4,7 @@
 //        + Ready Personalized Messages for 1st Outreach, 2nd Outreach & 3rd Outreach (Copy, WhatsApp/Email, Ask GPT, Move Stage)
 //        + Optional "They Replied → Get 3 AI Replies" helper.
 
-import { esc, formatCompact, stageBadgeClass, PIPELINE_STAGES, FOLLOWUP_DAYS } from '../data.js';
+import { esc, formatCompact, stageBadgeClass, PIPELINE_STAGES, FOLLOWUP_DAYS, OFFER_VARIANTS, recommendOfferVariant, applyStageTimestamps } from '../data.js';
 import {
   generateOutreachSequence,
   generateThreeReplies,
@@ -83,23 +83,22 @@ async function fetchGptReplies(contact, replyText, channel) {
   }
 }
 
-function moveLeadStageManually(contactId, targetStage) {
+function moveLeadStageManually(contactId, targetStage, offerVariantOverride = '') {
   const c = store.state.contacts.find((x) => x.id === contactId);
   if (!c) return;
   const nowIso = new Date().toISOString();
   const isOutreachMove = ['1st Outreach', '2nd Outreach', '3rd Outreach'].includes(targetStage);
+  const chosenOffer = offerVariantOverride || c.offerVariant || recommendOfferVariant(c);
   store.update((s) => ({
     ...s,
     contacts: s.contacts.map((x) =>
       x.id === contactId
-        ? {
-            ...x,
-            stage: targetStage,
-            stageChangedAt: nowIso,
+        ? applyStageTimestamps(x, targetStage, nowIso, {
+            offerVariant: isOutreachMove ? chosenOffer : (x.offerVariant || chosenOffer),
             outboundCount: isOutreachMove ? Math.max(x.outboundCount || 0, targetStage === '1st Outreach' ? 1 : targetStage === '2nd Outreach' ? 2 : 3) : x.outboundCount,
             lastOutboundAt: isOutreachMove ? nowIso : x.lastOutboundAt,
             lastInboundAt: targetStage === 'Replied' ? nowIso : x.lastInboundAt,
-          }
+          })
         : x
     ),
     automationLog: [
@@ -280,7 +279,10 @@ export function renderInbox() {
                 </div>
 
                 <div class="flex items-center gap-2 flex-wrap">
-                  <select class="select" id="inbox-stage-select" style="width:170px;padding:6px 10px;font-size:12.5px">
+                  <select class="select" id="inbox-offer-select" title="Offer Variant (Personalised Offer Matrix)" style="width:190px;padding:6px 10px;font-size:12px">
+                    ${OFFER_VARIANTS.map((v) => `<option value="${esc(v.id)}" ${(activeContact.offerVariant || recommendOfferVariant(activeContact)) === v.id ? 'selected' : ''}>🎯 ${esc(v.short)}</option>`).join('')}
+                  </select>
+                  <select class="select" id="inbox-stage-select" style="width:165px;padding:6px 10px;font-size:12.5px">
                     ${PIPELINE_STAGES.map((st, idx) => `<option value="${esc(st)}" ${activeContact.stage === st ? 'selected' : ''}>${idx + 1}. ${esc(st)}</option>`).join('')}
                   </select>
                   <button class="btn btn-xs btn-danger" id="inbox-del-contact">Delete</button>
@@ -444,6 +446,16 @@ export function bindInbox(root) {
 
   const activeContact = store.state.contacts.find((c) => c.id === store.ui.inboxContactId) || store.state.contacts[0];
   if (!activeContact) return;
+
+  root.querySelector('#inbox-offer-select')?.addEventListener('change', (e) => {
+    const offerVariant = e.target.value;
+    gptSeqCache.delete(`${activeContact.id}:${channel}`);
+    store.update((s) => ({
+      ...s,
+      contacts: s.contacts.map((x) => (x.id === activeContact.id ? { ...x, offerVariant } : x)),
+    }));
+    showToast(`Offer variant set for ${activeContact.company}`);
+  });
 
   root.querySelector('#inbox-stage-select')?.addEventListener('change', (e) => {
     moveLeadStageManually(activeContact.id, e.target.value);

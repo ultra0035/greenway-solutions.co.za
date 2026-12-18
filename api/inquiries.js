@@ -280,6 +280,17 @@ export default async function handler(req, res) {
       outboundCount: 0,
       lastOutboundAt: null,
       lastInboundAt: nowIso,
+      leadOrigin: 'inbound_website',
+      batchId: '',
+      batchDate: null,
+      offerVariant: type === 'audit' ? 'audit_free' : '',
+      firstContactedAt: null,
+      firstReplyAt: nowIso,
+      meetingAt: type === 'booking' ? nowIso : null,
+      offerAt: null,
+      wonAt: null,
+      lostAt: null,
+      lostReason: '',
       notes: fullSummary,
     };
 

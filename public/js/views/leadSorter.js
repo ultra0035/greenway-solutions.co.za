@@ -2,7 +2,7 @@
 // Replaces Profile URL Intake with direct Google Maps scraper CSV upload (Location, Rating, Reviews, Hours,
 // Website / Google Ads / DIY Site flags, Review Quotes, Deduplication, Optional Niche/City Override & Optional GPT Polish).
 
-import { esc, formatCompact, todayIso } from '../data.js';
+import { esc, formatCompact, recommendOfferVariant, todayIso } from '../data.js';
 import { extractLeadsFromBatch, findDuplicateContact, parseGoogleMapsCsv, scoreLead } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, showToast, openModal } from '../store.js';
@@ -599,37 +599,60 @@ export function bindLeadSorter(root) {
     const chosen = (store.state.leadSorterQueue || []).filter((q) => q.selected);
     if (!chosen.length) return;
     const nowIso = new Date().toISOString();
-    const newContacts = chosen.map((q, idx) => ({
-      id: `c_ls_${Date.now()}_${idx}`,
-      name: q.name || q.company,
-      company: q.company,
-      industry: q.industry || 'General',
-      phone: q.phone || '',
-      secondaryPhone: '',
-      email: q.email || '',
-      website: q.website || '',
-      platform: q.platform || 'Google Maps',
-      handle: q.handle || '',
-      tiktokHandle: q.platform === 'TikTok' ? (q.handle || '') : '',
-      facebookHandle: q.platform === 'Facebook' ? (q.handle || '') : '',
-      location: q.location || '',
-      rating: Number(q.rating) || 0,
-      reviewCount: Number(q.reviewCount) || 0,
-      businessHours: q.businessHours || '',
-      googleMapsUrl: q.googleMapsUrl || '',
-      reviewSnippet: q.reviewSnippet || '',
-      likes: Number(q.likes) || 0,
-      followers: Number(q.followers) || 0,
-      extractedInfo: q.extractedInfo || '',
-      opportunityFlags: q.opportunityFlags || [],
-      heatScore: q.heatScore || 'Warm',
-      saveDate: q.saveDate || todayIso(),
-      stage: 'Uncontacted',
-      stageChangedAt: nowIso,
-      dealValueZar: 0,
-      outboundCount: 0,
-      notes: q.extractedInfo || '',
-    }));
+    const today = todayIso();
+    const slugNiche = String(csvNicheOverride || chosen[0]?.industry || 'batch')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, 22) || 'batch';
+    const batchId = `batch_${today}_${slugNiche}`;
+
+    const newContacts = chosen.map((q, idx) => {
+      const base = {
+        id: `c_ls_${Date.now()}_${idx}`,
+        name: q.name || q.company,
+        company: q.company,
+        industry: q.industry || 'General',
+        phone: q.phone || '',
+        secondaryPhone: '',
+        email: q.email || '',
+        website: q.website || '',
+        platform: q.platform || 'Google Maps',
+        handle: q.handle || '',
+        tiktokHandle: q.platform === 'TikTok' ? (q.handle || '') : '',
+        facebookHandle: q.platform === 'Facebook' ? (q.handle || '') : '',
+        location: q.location || '',
+        rating: Number(q.rating) || 0,
+        reviewCount: Number(q.reviewCount) || 0,
+        businessHours: q.businessHours || '',
+        googleMapsUrl: q.googleMapsUrl || '',
+        reviewSnippet: q.reviewSnippet || '',
+        likes: Number(q.likes) || 0,
+        followers: Number(q.followers) || 0,
+        extractedInfo: q.extractedInfo || '',
+        opportunityFlags: q.opportunityFlags || [],
+        heatScore: q.heatScore || 'Warm',
+        saveDate: q.saveDate || today,
+        stage: 'Uncontacted',
+        stageChangedAt: nowIso,
+        dealValueZar: 0,
+        outboundCount: 0,
+        leadOrigin: 'cold_outreach',
+        batchId,
+        batchDate: today,
+        offerVariant: '',
+        firstContactedAt: null,
+        firstReplyAt: null,
+        meetingAt: null,
+        offerAt: null,
+        wonAt: null,
+        lostAt: null,
+        lostReason: '',
+        notes: q.extractedInfo || '',
+      };
+      base.offerVariant = recommendOfferVariant(base);
+      return base;
+    });
 
     const chosenIds = new Set(chosen.map((q) => q.id));
     store.update(
@@ -641,13 +664,13 @@ export function bindLeadSorter(root) {
           {
             id: `al_${Date.now()}`,
             timestamp: nowIso,
-            text: `Lead Sorter saved ${newContacts.length} lead(s) to Uncontacted.`,
+            text: `Lead Sorter saved ${newContacts.length} lead(s) in ${batchId} (Uncontacted).`,
           },
           ...(s.automationLog || []),
         ].slice(0, 40),
       }),
       { immediate: true }
     );
-    showToast(`Saved ${newContacts.length} lead(s) to Contacts (Uncontacted)!`);
+    showToast(`Saved ${newContacts.length} lead(s) in ${batchId}!`);
   });
 }

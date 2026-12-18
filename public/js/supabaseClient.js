@@ -8,6 +8,7 @@
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_PLATFORMS = new Set(['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual']);
+const VALID_LEAD_ORIGINS = new Set(['cold_outreach', 'inbound_website', 'referral', 'existing_client']);
 const VALID_HEAT = new Set(['Hot', 'Warm', 'Cold']);
 const VALID_STAGES = new Set([
   'Uncontacted',
@@ -277,6 +278,17 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
       outboundCount: Number(c.outbound_count) || 0,
       lastOutboundAt: c.last_outbound_at || null,
       lastInboundAt: c.last_inbound_at || null,
+      leadOrigin: c.lead_origin || sc.leadOrigin || (c.platform === 'Website' ? 'inbound_website' : 'cold_outreach'),
+      batchId: c.batch_id || sc.batchId || '',
+      batchDate: c.batch_date || sc.batchDate || null,
+      offerVariant: c.offer_variant || sc.offerVariant || '',
+      firstContactedAt: c.first_contacted_at || sc.firstContactedAt || c.last_outbound_at || null,
+      firstReplyAt: c.first_reply_at || sc.firstReplyAt || (['Replied', 'Call', 'Interested', 'Offer', 'Booked Meeting', 'Won'].includes(c.stage) ? (c.last_inbound_at || null) : null),
+      meetingAt: c.meeting_at || sc.meetingAt || null,
+      offerAt: c.offer_at || sc.offerAt || null,
+      wonAt: c.won_at || sc.wonAt || null,
+      lostAt: c.lost_at || sc.lostAt || null,
+      lostReason: c.lost_reason || sc.lostReason || '',
       notes: c.notes || '',
     };
   });
@@ -625,6 +637,21 @@ export function buildNormalizedSupabasePayloads(state) {
       outbound_count: Math.max(0, Math.round(Number(c.outboundCount) || 0)),
       last_outbound_at: cleanTimestamp(c.lastOutboundAt, null),
       last_inbound_at: cleanTimestamp(c.lastInboundAt, null),
+      lead_origin: VALID_LEAD_ORIGINS.has(c.leadOrigin)
+        ? c.leadOrigin
+        : c.platform === 'Website'
+          ? 'inbound_website'
+          : 'cold_outreach',
+      batch_id: String(c.batchId || ''),
+      batch_date: cleanDate(c.batchDate, null),
+      offer_variant: String(c.offerVariant || ''),
+      first_contacted_at: cleanTimestamp(c.firstContactedAt, null),
+      first_reply_at: cleanTimestamp(c.firstReplyAt, null),
+      meeting_at: cleanTimestamp(c.meetingAt, null),
+      offer_at: cleanTimestamp(c.offerAt, null),
+      won_at: cleanTimestamp(c.wonAt, null),
+      lost_at: cleanTimestamp(c.lostAt, null),
+      lost_reason: String(c.lostReason || ''),
       notes: String(c.notes || ''),
     };
   });
@@ -968,30 +995,52 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
         continue;
       }
       let r = await upsertTable(base, anonKey, table, rows);
-      // Graceful fallback if V4 contacts columns or stage/platform check constraints haven't been migrated in Supabase yet
-      if (!r.ok && table === 'contacts' && /PGRST204|column|contacts_stage_check|contacts_platform_check|violates check constraint/i.test(r.error || '')) {
-        const legacyRows = rows.map(
+      // Graceful fallback 1: Strip V5 funnel columns if SQL migration hasn't run yet (keeps V4 columns & sync 100% green!)
+      if (!r.ok && table === 'contacts' && /PGRST204|column|contacts_lead_origin_check|violates check constraint/i.test(r.error || '')) {
+        const v4Rows = rows.map(
           ({
-            secondary_phone,
-            tiktok_handle,
-            facebook_handle,
-            location,
-            rating,
-            review_count,
-            business_hours,
-            google_maps_url,
-            review_snippet,
-            stage_changed_at,
+            lead_origin,
+            batch_id,
+            batch_date,
+            offer_variant,
+            first_contacted_at,
+            first_reply_at,
+            meeting_at,
+            offer_at,
+            won_at,
+            lost_at,
+            lost_reason,
             ...rest
-          }) => ({
-            ...rest,
-            platform: rest.platform === 'Google Maps' ? 'Manual' : rest.platform,
-            stage: rest.stage === 'Uncontacted' ? '1st Outreach' : rest.stage === 'Replied' ? 'Interested' : rest.stage,
-          })
+          }) => rest
         );
-        r = await upsertTable(base, anonKey, table, legacyRows);
+        r = await upsertTable(base, anonKey, table, v4Rows);
         if (r.ok) {
-          warnings.push('Contacts synced — run the short V4 SQL update in Supabase SQL Editor to enable Uncontacted/Replied stages, Google Maps source & Location/Review columns in Table Editor.');
+          warnings.push('Contacts synced — run the short V5 Funnel SQL update in Supabase & Settings to also view lead_origin, batch_id, offer_variant & funnel timestamps inside Supabase Table Editor.');
+        } else if (/PGRST204|column|contacts_stage_check|contacts_platform_check|violates check constraint/i.test(r.error || '')) {
+          // Graceful fallback 2: Legacy V3 schema
+          const legacyRows = v4Rows.map(
+            ({
+              secondary_phone,
+              tiktok_handle,
+              facebook_handle,
+              location,
+              rating,
+              review_count,
+              business_hours,
+              google_maps_url,
+              review_snippet,
+              stage_changed_at,
+              ...rest
+            }) => ({
+              ...rest,
+              platform: rest.platform === 'Google Maps' || rest.platform === 'Website' ? 'Manual' : rest.platform,
+              stage: rest.stage === 'Uncontacted' ? '1st Outreach' : rest.stage === 'Replied' ? 'Interested' : rest.stage,
+            })
+          );
+          r = await upsertTable(base, anonKey, table, legacyRows);
+          if (r.ok) {
+            warnings.push('Contacts synced — run the SQL update in Supabase & Settings to enable all V4/V5 columns in Table Editor.');
+          }
         }
       }
       if (r.ok) {

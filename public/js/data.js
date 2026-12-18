@@ -24,6 +24,111 @@ export function isStagePriced(stage) {
 
 export const SA_VAT_THRESHOLD_ZAR = 1_000_000;
 export const FOLLOWUP_DAYS = 4;
+export const STUCK_DAYS_THRESHOLD = 7;
+
+export const GROWTH_TARGETS = {
+  totalMonthlyZar: 60_000,
+  onceOffMonthlyZar: 30_000,
+  mrrMonthlyZar: 30_000,
+  minSampleSize: 30,
+};
+
+export const LEAD_ORIGINS = [
+  { id: 'cold_outreach', label: 'Cold Outreach' },
+  { id: 'inbound_website', label: 'Inbound Website' },
+  { id: 'referral', label: 'Referral' },
+  { id: 'existing_client', label: 'Existing Client' },
+];
+
+export const OFFER_VARIANTS = [
+  { id: 'mockup_free', label: 'Free 48h Homepage Mockup', short: 'Free Mockup' },
+  { id: 'audit_free', label: 'Free 1-Page Site Audit', short: '1-Page Audit' },
+  { id: 'ads_audit', label: 'Free Google Ads Page Audit', short: 'Ads Audit' },
+  { id: 'reputation_mockup', label: 'Reputation-Led Mockup (50+ Reviews)', short: 'Reputation Mockup' },
+  { id: 'emergency_page', label: 'Emergency Tap-to-WhatsApp Page', short: 'Emergency Page' },
+  { id: 'retainer_pitch', label: 'SEO + Tracking Retainer Pitch', short: 'Retainer Pitch' },
+];
+
+export const LOST_REASONS = [
+  'No response / Ghosted',
+  'No budget / Too expensive',
+  'Already has website / agency',
+  'Not interested right now',
+  'Wrong fit / Bad number',
+  'Other',
+];
+
+export function getLeadOriginLabel(originId) {
+  return LEAD_ORIGINS.find((o) => o.id === originId)?.label || 'Cold Outreach';
+}
+
+export function getOfferVariantLabel(variantId) {
+  if (!variantId) return 'Unassigned';
+  return OFFER_VARIANTS.find((v) => v.id === variantId)?.label || variantId;
+}
+
+export function inferLeadOrigin(contact, clients = []) {
+  const valid = new Set(LEAD_ORIGINS.map((o) => o.id));
+  if (contact?.leadOrigin && valid.has(contact.leadOrigin)) return contact.leadOrigin;
+  if (contact?.platform === 'Website') return 'inbound_website';
+  // If linked to an existing client AND never had cold outbound logged, treat as existing_client
+  if (Array.isArray(clients) && clients.length) {
+    const linked = clients.some(
+      (cl) => (cl.contactId && cl.contactId === contact?.id) || (cl.company && contact?.company && cl.company.toLowerCase() === contact.company.toLowerCase())
+    );
+    if (linked && !(Number(contact?.outboundCount) > 0) && contact?.stage === 'Won') {
+      return 'existing_client';
+    }
+  }
+  return 'cold_outreach';
+}
+
+export function recommendOfferVariant(contact) {
+  if (!contact) return 'mockup_free';
+  if (contact.offerVariant) return contact.offerVariant;
+  if (contact.leadOrigin === 'existing_client') return 'retainer_pitch';
+  const flags = Array.isArray(contact.opportunityFlags) ? contact.opportunityFlags : [];
+  const niche = String(contact.industry || '').toLowerCase();
+  if (flags.includes('Running Google Ads')) return 'ads_audit';
+  if (flags.includes('DIY / Free Site')) return 'audit_free';
+  if (/plumb/i.test(niche) && flags.includes('No Website')) return 'emergency_page';
+  if (flags.includes('No Website')) return 'mockup_free';
+  if (flags.includes('High Reviews (50+)') || Number(contact.reviewCount) >= 50) return 'reputation_mockup';
+  if (flags.includes('audit') || flags.includes('Free 1-Page Audit')) return 'audit_free';
+  return 'mockup_free';
+}
+
+export function applyStageTimestamps(contact, nextStage, nowIso = new Date().toISOString(), extra = {}) {
+  const updated = { ...contact, ...extra, stage: nextStage };
+  if (nextStage !== contact.stage) {
+    updated.stageChangedAt = nowIso;
+  } else if (!updated.stageChangedAt) {
+    updated.stageChangedAt = nowIso;
+  }
+
+  const contactedStages = new Set(['1st Outreach', '2nd Outreach', '3rd Outreach', 'Replied', 'Call', 'Interested', 'Offer', 'Booked Meeting', 'Won']);
+  const repliedStages = new Set(['Replied', 'Call', 'Interested', 'Offer', 'Booked Meeting', 'Won']);
+
+  if (contactedStages.has(nextStage) && !updated.firstContactedAt) {
+    updated.firstContactedAt = updated.lastOutboundAt || nowIso;
+  }
+  if (repliedStages.has(nextStage) && !updated.firstReplyAt) {
+    updated.firstReplyAt = updated.lastInboundAt || nowIso;
+  }
+  if (nextStage === 'Booked Meeting' && !updated.meetingAt) {
+    updated.meetingAt = nowIso;
+  }
+  if (nextStage === 'Offer' && !updated.offerAt) {
+    updated.offerAt = nowIso;
+  }
+  if (nextStage === 'Won' && !updated.wonAt) {
+    updated.wonAt = nowIso;
+  }
+  if (nextStage === 'Lost / Ghosted' && !updated.lostAt) {
+    updated.lostAt = nowIso;
+  }
+  return updated;
+}
 
 export function esc(str) {
   return String(str ?? '')

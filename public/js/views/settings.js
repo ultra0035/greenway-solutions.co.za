@@ -3,7 +3,7 @@
 import { esc, todayIso, formatTimeShort } from '../data.js';
 import { testSupabaseConnection, loadWorkspaceFromSupabase } from '../supabaseClient.js';
 import { icon } from '../icons.js';
-import { store, showToast } from '../store.js';
+import { store, copyText, showToast } from '../store.js';
 
 export function renderSettings() {
   const { company, supabase, theme, contacts, projects, invoices, quotes = [] } = store.state;
@@ -72,6 +72,7 @@ export function renderSettings() {
             <button class="btn btn-primary btn-sm" id="sb-connect-btn">${icon('check')} Test, Save & Sync All Tables</button>
             <button class="btn btn-sm" id="sb-push-btn">${icon('upload')} Push All Data Now</button>
             <button class="btn btn-sm" id="sb-pull-btn">${icon('download')} Pull From Supabase</button>
+            <button class="btn btn-sm" id="sb-copy-v5-sql">Copy V5 Funnel SQL</button>
           </div>
 
           ${hasError ? `
@@ -323,6 +324,24 @@ export function bindSettings(root) {
   root.querySelector('#set-clear-logs')?.addEventListener('click', () => {
     store.update((s) => ({ ...s, automationLog: [] }));
     showToast('All activity logs cleared (syncing to Supabase)');
+  });
+
+  root.querySelector('#sb-copy-v5-sql')?.addEventListener('click', () => {
+    const sql = `-- Greenway V5 Funnel Tracking Upgrade (Safe Idempotent Migration)
+alter table public.contacts add column if not exists lead_origin text not null default 'cold_outreach';
+alter table public.contacts add column if not exists batch_id text not null default '';
+alter table public.contacts add column if not exists batch_date date;
+alter table public.contacts add column if not exists offer_variant text not null default '';
+alter table public.contacts add column if not exists first_contacted_at timestamptz;
+alter table public.contacts add column if not exists first_reply_at timestamptz;
+alter table public.contacts add column if not exists meeting_at timestamptz;
+alter table public.contacts add column if not exists offer_at timestamptz;
+alter table public.contacts add column if not exists won_at timestamptz;
+alter table public.contacts add column if not exists lost_at timestamptz;
+alter table public.contacts add column if not exists lost_reason text not null default '';
+alter table public.contacts drop constraint if exists contacts_lead_origin_check;
+alter table public.contacts add constraint contacts_lead_origin_check check (lead_origin in ('cold_outreach', 'inbound_website', 'referral', 'existing_client'));`;
+    copyText(sql, 'Copied V5 Funnel SQL — paste into Supabase SQL Editor & click Run!');
   });
 
   root.querySelector('#set-clear-all')?.addEventListener('click', () => {

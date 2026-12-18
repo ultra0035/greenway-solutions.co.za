@@ -6,6 +6,12 @@ import {
   formatZar,
   stageBadgeClass,
   PIPELINE_STAGES,
+  LEAD_ORIGINS,
+  OFFER_VARIANTS,
+  LOST_REASONS,
+  inferLeadOrigin,
+  recommendOfferVariant,
+  applyStageTimestamps,
   todayIso,
   normalizeSaPhone,
 } from '../data.js';
@@ -285,6 +291,26 @@ export function openContactModal(existing = null) {
           </select>
         </div>
 
+        <div class="field"><label>Lead Origin (Separates Cold vs Existing Clients)</label>
+          <select class="select" name="leadOrigin">
+            ${LEAD_ORIGINS.map((o) => `<option value="${esc(o.id)}" ${inferLeadOrigin(c, store.state.clients) === o.id ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field"><label>Offer Variant (Personalised Offer Matrix)</label>
+          <select class="select" name="offerVariant">
+            <option value="">Auto / Unassigned</option>
+            ${OFFER_VARIANTS.map((v) => `<option value="${esc(v.id)}" ${(c.offerVariant || '') === v.id ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}
+          </select>
+        </div>
+
+        <div class="field"><label>CSV Batch ID (Optional)</label><input class="input mono" name="batchId" value="${esc(c.batchId || '')}" placeholder="e.g. batch_2026-12-18_plumbers" /></div>
+        <div class="field"><label>Lost Reason (If Lost / Ghosted)</label>
+          <select class="select" name="lostReason">
+            <option value="">— None —</option>
+            ${LOST_REASONS.map((r) => `<option value="${esc(r)}" ${(c.lostReason || '') === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+          </select>
+        </div>
+
         <div class="field"><label>Offer Value (ZAR · Offer Stage+)</label><input class="input mono" type="number" name="dealValueZar" value="${Number(c.dealValueZar) || 0}" /></div>
         <div class="field"><label>Social Followers / Likes</label>
           <div class="flex gap-2">
@@ -318,6 +344,10 @@ export function openContactModal(existing = null) {
         const primaryHandle = platform === 'TikTok' ? (tiktokHandle || facebookHandle) : platform === 'Facebook' ? (facebookHandle || tiktokHandle) : (tiktokHandle || facebookHandle);
         const info = String(fd.get('extractedInfo') || '').trim();
         const newStage = String(fd.get('stage') || (isEdit ? c.stage : 'Uncontacted'));
+        const leadOrigin = String(fd.get('leadOrigin') || 'cold_outreach');
+        const offerVariant = String(fd.get('offerVariant') || '').trim();
+        const batchId = String(fd.get('batchId') || '').trim();
+        const lostReason = String(fd.get('lostReason') || '').trim();
         const nowIso = new Date().toISOString();
 
         const fields = {
@@ -343,16 +373,16 @@ export function openContactModal(existing = null) {
           extractedInfo: info,
           notes: info,
           stage: newStage,
+          leadOrigin,
+          offerVariant,
+          batchId,
+          batchDate: batchId ? (c.batchDate || todayIso()) : (c.batchDate || null),
+          lostReason,
           dealValueZar: Math.max(0, Number(fd.get('dealValueZar')) || 0),
         };
 
         if (isEdit) {
-          const stageChanged = newStage !== c.stage;
-          const updatedBase = {
-            ...c,
-            ...fields,
-            stageChangedAt: stageChanged ? nowIso : (c.stageChangedAt || nowIso),
-          };
+          const updatedBase = applyStageTimestamps({ ...c, ...fields }, newStage, nowIso);
           const scored = scoreLead(updatedBase);
           store.update((s) => ({
             ...s,
@@ -361,13 +391,18 @@ export function openContactModal(existing = null) {
           close();
           showToast(`Updated ${fields.company}`);
         } else {
-          const draft = {
-            id: `c_${Date.now()}`,
-            ...fields,
-            saveDate: todayIso(),
-            stageChangedAt: nowIso,
-            outboundCount: 0,
-          };
+          const draft = applyStageTimestamps(
+            {
+              id: `c_${Date.now()}`,
+              ...fields,
+              saveDate: todayIso(),
+              stageChangedAt: nowIso,
+              outboundCount: 0,
+            },
+            newStage,
+            nowIso
+          );
+          if (!draft.offerVariant) draft.offerVariant = recommendOfferVariant(draft);
           const scored = scoreLead(draft);
           store.update((s) => ({ ...s, contacts: [{ ...draft, ...scored }, ...s.contacts] }));
           close();

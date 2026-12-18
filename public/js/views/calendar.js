@@ -1,6 +1,6 @@
 // Meeting Calendar — Top KPI Score Cards + Refined Month Grid with Selected-Day Panel + Week & Agenda Views
 
-import { esc, formatDate, todayIso } from '../data.js';
+import { esc, formatDate, todayIso, applyStageTimestamps } from '../data.js';
 import { icon } from '../icons.js';
 import { store, openModal, showToast } from '../store.js';
 
@@ -88,17 +88,18 @@ export function openNewMeetingModal(preselectContactId = '', preselectDate = tod
         };
 
         const shouldPromote = contact && contact.stage !== 'Won';
+        const nowIso = new Date().toISOString();
 
         store.update((s) => ({
           ...s,
           meetings: [...s.meetings, meeting],
           contacts: shouldPromote
-            ? s.contacts.map((c) => (c.id === contactId ? { ...c, stage: 'Booked Meeting' } : c))
-            : s.contacts,
+            ? s.contacts.map((c) => (c.id === contactId ? applyStageTimestamps(c, 'Booked Meeting', nowIso) : c))
+            : s.contacts.map((c) => (c.id === contactId ? { ...c, meetingAt: c.meetingAt || nowIso } : c)),
           automationLog: [
             {
               id: `al_${Date.now()}`,
-              timestamp: new Date().toISOString(),
+              timestamp: nowIso,
               text: `Meeting booked with ${contact?.company || 'Lead'} on ${meeting.date} ${meeting.time}${shouldPromote ? ' → Auto-moved to Booked Meeting' : ''}.`,
             },
             ...(s.automationLog || []),

@@ -81,6 +81,17 @@ create table if not exists public.contacts (
   outbound_count integer not null default 0,
   last_outbound_at timestamptz,
   last_inbound_at timestamptz,
+  lead_origin text not null default 'cold_outreach' check (lead_origin in ('cold_outreach', 'inbound_website', 'referral', 'existing_client')),
+  batch_id text not null default '',
+  batch_date date,
+  offer_variant text not null default '',
+  first_contacted_at timestamptz,
+  first_reply_at timestamptz,
+  meeting_at timestamptz,
+  offer_at timestamptz,
+  won_at timestamptz,
+  lost_at timestamptz,
+  lost_reason text not null default '',
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -97,6 +108,17 @@ alter table public.contacts add column if not exists business_hours text not nul
 alter table public.contacts add column if not exists google_maps_url text not null default '';
 alter table public.contacts add column if not exists review_snippet text not null default '';
 alter table public.contacts add column if not exists stage_changed_at timestamptz;
+alter table public.contacts add column if not exists lead_origin text not null default 'cold_outreach';
+alter table public.contacts add column if not exists batch_id text not null default '';
+alter table public.contacts add column if not exists batch_date date;
+alter table public.contacts add column if not exists offer_variant text not null default '';
+alter table public.contacts add column if not exists first_contacted_at timestamptz;
+alter table public.contacts add column if not exists first_reply_at timestamptz;
+alter table public.contacts add column if not exists meeting_at timestamptz;
+alter table public.contacts add column if not exists offer_at timestamptz;
+alter table public.contacts add column if not exists won_at timestamptz;
+alter table public.contacts add column if not exists lost_at timestamptz;
+alter table public.contacts add column if not exists lost_reason text not null default '';
 alter table public.contacts drop constraint if exists contacts_platform_check;
 alter table public.contacts add constraint contacts_platform_check check (platform in ('Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual'));
 alter table public.contacts drop constraint if exists contacts_stage_check;
@@ -104,6 +126,8 @@ alter table public.contacts add constraint contacts_stage_check check (stage in 
   'Uncontacted','1st Outreach','2nd Outreach','3rd Outreach','Replied',
   'Call','Interested','Offer','Booked Meeting','Won','Lost / Ghosted'
 ));
+alter table public.contacts drop constraint if exists contacts_lead_origin_check;
+alter table public.contacts add constraint contacts_lead_origin_check check (lead_origin in ('cold_outreach', 'inbound_website', 'referral', 'existing_client'));
 
 create index if not exists idx_contacts_stage on public.contacts(stage);
 create index if not exists idx_contacts_save_date on public.contacts(save_date desc);
