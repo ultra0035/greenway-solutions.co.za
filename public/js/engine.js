@@ -174,9 +174,14 @@ export function scoreLead(lead) {
   }
 
   // Tier assignment (A / B / C / X)
+  const hasPhoneDigits = Boolean(toLocalSaDigits(lead.phone));
+  const isLandlineNoWebsite = !hasRealWebsite && !isRunningAds && hasPhoneDigits && !isMobile;
   let tier = 'C';
   if (isChain) {
     rawFlags.push('chain_excluded');
+    tier = 'X';
+  } else if (isLandlineNoWebsite) {
+    rawFlags.push('landline_no_website');
     tier = 'X';
   } else if (isDealer && stockCount !== null && dealerBuyScore !== null) {
     tier = dealerBuyScore >= 7 && isMobile ? 'A' : dealerBuyScore >= 4 ? 'B' : 'C';
@@ -230,6 +235,7 @@ export function scoreLead(lead) {
     legacyPoints += 2;
   }
   if (isChain) flags.push('Chain Excluded');
+  if (isLandlineNoWebsite) flags.push('Landline + No Website');
   if (isFranchise && isDealer) flags.push('Franchise Check');
   if (/24\s*hour/i.test(String(lead.businessHours || ''))) {
     flags.push('Open 24h');
@@ -239,7 +245,7 @@ export function scoreLead(lead) {
     flags.push('High Engagement');
     legacyPoints += 3;
   }
-  if (lead.phone && String(lead.phone).trim()) {
+  if (isMobile) {
     flags.push('WhatsApp Ready');
     legacyPoints += 2;
   }

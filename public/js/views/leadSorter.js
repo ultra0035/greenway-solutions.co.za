@@ -457,7 +457,7 @@ export function renderLeadSorter() {
                         : lead.isDuplicate
                           ? `<span class="badge badge-red">Duplicate</span>`
                           : tier === 'X'
-                            ? `<span class="badge badge-red">Chain (Tier X)</span>`
+                            ? `<span class="badge badge-red">${(lead.flags || []).includes('landline_no_website') ? 'Landline + No Web' : 'Chain (Tier X)'}</span>`
                             : `<span class="badge ${lead.heatScore === 'Hot' ? 'badge-brand' : lead.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(lead.heatScore)}</span>`}
                     </td>
                     <td>
