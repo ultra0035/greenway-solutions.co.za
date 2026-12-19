@@ -489,6 +489,8 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
     invoices,
     quotes: quotes.length ? quotes : (fallbackSnapshot?.quotes || []),
     leadSorterQueue: fallbackSnapshot?.leadSorterQueue || [],
+    companyDocs: Array.isArray(fallbackSnapshot?.companyDocs) ? fallbackSnapshot.companyDocs : undefined,
+    companyDocsInitialized: Boolean(fallbackSnapshot?.companyDocsInitialized),
     automationLog,
   };
 }

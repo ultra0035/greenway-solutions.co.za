@@ -533,7 +533,13 @@ export function generateOutreachSequence(contact, channel = 'whatsapp', offerVar
   const offerTone = getOfferVariantLabel(offerVariant);
   let ctaLine = `Want me to send it over for ${company}?`;
 
-  if (offerVariant === 'mockup_free') {
+  if (offerVariant === 'fleet_pilot') {
+    gapPitch = `We build Fleet Control software (proven with Dynamic Rental and SongaPay for 500+ drivers) so you know where every vehicle, driver, disc expiry, and rand is — without spreadsheets or WhatsApp chaos. We start low-risk with a 30-day pilot on 5–10 vehicles (credited toward the full build).`;
+    ctaLine = `How are you tracking vehicles, maintenance, and driver payments at ${company} today?`;
+  } else if (offerVariant === 'discovery_sprint') {
+    gapPitch = `We build custom operational dashboards & POS/internal tools so your team stops running off spreadsheets and WhatsApp. We start with a 1-week Discovery Sprint (workflow map + clickable prototype + fixed quote, credited toward the build).`;
+    ctaLine = `Open to a quick 20-min call to map out what's slowing down daily ops at ${company}?`;
+  } else if (offerVariant === 'mockup_free') {
     gapPitch = `Saw ${company} has${rating ? ` ${rating.toFixed(1)}★` : ''}${reviews ? ` from ${reviews} reviews` : ' strong local reviews'} but no website to click — I'll mock up your homepage free in 48 hours. If you like it we build it, if not, keep the design.`;
     ctaLine = `Want me to mock up a free homepage for ${company}?`;
   } else if (offerVariant === 'emergency_page') {
@@ -549,8 +555,8 @@ export function generateOutreachSequence(contact, channel = 'whatsapp', offerVar
     gapPitch = `You have ${reviews ? `${reviews} reviews` : 'great reviews'}, but visitors tapping your link don't see that trust upfront — I'll mock up a page built around your reviews free in 48 hours.`;
     ctaLine = `Keen to see that free reputation mockup for ${company}?`;
   } else if (offerVariant === 'retainer_pitch') {
-    gapPitch = `Now that ${company}'s site is live and tracking, here is what monthly SEO, tracking, and conversion improvements (from R8,000/mo) would add.`;
-    ctaLine = `Want to jump on a quick 15-min call to walk through it?`;
+    gapPitch = `Now that ${company}'s site is live and tracking, here is what monthly SEO, Google Business Profile management, and conversion fixes (Foundation from R1,500/mo · Growth R4,000/mo · Authority R8,000+/mo) would add.`;
+    ctaLine = `Want to jump on a quick 15-min call to walk through the options?`;
   } else if (runningAds) {
     gapPitch = `I noticed you're already running Google Ads — we help SA ${industry} teams convert more paid clicks into direct WhatsApp bookings & quotes.`;
   } else if (noWeb) {

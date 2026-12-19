@@ -41,12 +41,14 @@ export const LEAD_ORIGINS = [
 ];
 
 export const OFFER_VARIANTS = [
-  { id: 'mockup_free', label: 'Free 48h Homepage Mockup', short: 'Free Mockup' },
-  { id: 'audit_free', label: 'Free 1-Page Site Audit', short: '1-Page Audit' },
-  { id: 'ads_audit', label: 'Free Google Ads Page Audit', short: 'Ads Audit' },
-  { id: 'reputation_mockup', label: 'Reputation-Led Mockup (50+ Reviews)', short: 'Reputation Mockup' },
-  { id: 'emergency_page', label: 'Emergency Tap-to-WhatsApp Page', short: 'Emergency Page' },
-  { id: 'retainer_pitch', label: 'SEO + Tracking Retainer Pitch', short: 'Retainer Pitch' },
+  { id: 'fleet_pilot', label: 'A. Fleet Control — Paid 30-Day Pilot', short: 'Fleet Pilot' },
+  { id: 'mockup_free', label: 'B. Free 48h Homepage Mockup', short: 'Free Mockup' },
+  { id: 'audit_free', label: 'B. Free 1-Page Site Audit', short: '1-Page Audit' },
+  { id: 'ads_audit', label: 'B. Free Google Ads Page Audit', short: 'Ads Audit' },
+  { id: 'reputation_mockup', label: 'B. Reputation-Led Mockup (50+ Reviews)', short: 'Reputation Mockup' },
+  { id: 'emergency_page', label: 'B. Emergency Tap-to-WhatsApp Page', short: 'Emergency Page' },
+  { id: 'retainer_pitch', label: 'C. SEO & Tracking Retainer Pitch', short: 'SEO Retainer' },
+  { id: 'discovery_sprint', label: 'D. Systems — 1-Week Discovery Sprint', short: 'Discovery Sprint' },
 ];
 
 export const LOST_REASONS = [
@@ -89,6 +91,7 @@ export function recommendOfferVariant(contact) {
   if (contact.leadOrigin === 'existing_client') return 'retainer_pitch';
   const flags = Array.isArray(contact.opportunityFlags) ? contact.opportunityFlags : [];
   const niche = String(contact.industry || '').toLowerCase();
+  if (/(fleet|logistics|delivery|rental|courier|transport|scooter|bike)/i.test(niche)) return 'fleet_pilot';
   if (flags.includes('Running Google Ads')) return 'ads_audit';
   if (flags.includes('DIY / Free Site')) return 'audit_free';
   if (/plumb/i.test(niche) && flags.includes('No Website')) return 'emergency_page';

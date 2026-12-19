@@ -14,10 +14,12 @@ import { renderCalendar, bindCalendar } from './views/calendar.js';
 import { renderClients, bindClients, renderClientPortal, bindClientPortal } from './views/clients.js';
 import { renderFinance, bindFinance } from './views/finance.js';
 import { renderAnalytics, bindAnalytics } from './views/analytics.js';
+import { renderDocs, bindDocs } from './views/docs.js';
 import { renderSettings, bindSettings } from './views/settings.js';
 
 const ROUTE_META = {
   overview: { title: 'Command Overview', sub: 'Founder pulse, 4-day follow-up advice & niche summary', render: renderOverview, bind: bindOverview },
+  docs: { title: 'Notes & Company Docs', sub: 'Ground Plan, internal offers, growth playbooks & meeting notes', render: renderDocs, bind: bindDocs },
   'lead-sorter': { title: 'Lead Sorter Agent', sub: 'Google Maps CSV importer & TikTok/Facebook screenshot sorter', render: renderLeadSorter, bind: bindLeadSorter },
   contacts: { title: 'Contacts CRM', sub: 'Scraped leads, locations, reviews & niche filters', render: renderContacts, bind: bindContacts },
   inbox: { title: 'Outreach Prep Desk', sub: 'Personalized 1st, 2nd & 3rd outreach messages & reply helper', render: renderInbox, bind: bindInbox },
@@ -161,7 +163,10 @@ function renderApp() {
   const navGroups = [
     {
       label: 'Command',
-      items: [{ id: 'overview', label: 'Overview', icon: 'home' }],
+      items: [
+        { id: 'overview', label: 'Overview', icon: 'home' },
+        { id: 'docs', label: 'Notes & Docs', icon: 'fileText', badge: (state.companyDocs?.length || 5), subtle: true },
+      ],
     },
     {
       label: 'Growth Engine',

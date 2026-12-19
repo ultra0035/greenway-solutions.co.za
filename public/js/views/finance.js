@@ -484,6 +484,20 @@ function renderQuoteMaker() {
           <div class="field"><label>Valid Until</label><input class="input mono" type="date" id="qt-valid" value="${esc(qt.validUntil)}" /></div>
         </div>
 
+        <div class="mb-3" style="padding:10px 12px;border-radius:10px;background:var(--surface-elevated);border:1px solid var(--border)">
+          <div class="text-xs font-bold uppercase text-muted mb-2" style="letter-spacing:0.06em">1-Click Offer Templates (Internal Anchors · Edit Prices Freely)</div>
+          <div class="flex flex-wrap gap-2">
+            <button class="btn btn-xs" data-qt-offer="fleet_pilot">A. Fleet Pilot (R5k)</button>
+            <button class="btn btn-xs" data-qt-offer="web_essential">B. Website Essential (R6.5k)</button>
+            <button class="btn btn-xs" data-qt-offer="web_growth">B. Website Growth (R10k+)</button>
+            <button class="btn btn-xs" data-qt-offer="seo_foundation">C. SEO Foundation (R1.5k/mo)</button>
+            <button class="btn btn-xs" data-qt-offer="seo_growth">C. SEO Growth (R4k/mo)</button>
+            <button class="btn btn-xs" data-qt-offer="seo_authority">C. SEO Authority (R8k/mo)</button>
+            <button class="btn btn-xs" data-qt-offer="discovery_sprint">D. Discovery Sprint (R3.5k)</button>
+          </div>
+          <div class="text-xs text-muted mt-2">💡 <strong>Discount rule:</strong> Never give a free discount — trade any discount for a video testimonial, case study, retainer commitment, or faster payment.</div>
+        </div>
+
         <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
           <label class="text-xs font-bold uppercase text-muted" style="letter-spacing:0.06em">Quoted Pricing Breakdown (ZAR · No Tax)</label>
           <button class="btn btn-xs" id="qt-add-item">${icon('plus', 12)} Custom Item</button>
@@ -1076,6 +1090,86 @@ export function bindFinance(root) {
     root.querySelector('#qt-valid')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, validUntil: e.target.value })));
     root.querySelector('#qt-terms')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, terms: e.target.value })));
     root.querySelector('#qt-notes')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, notes: e.target.value })));
+
+    const OFFER_TEMPLATES = {
+      fleet_pilot: {
+        title: 'Fleet Control — 30-Day Paid Pilot (5–10 Vehicles)',
+        items: [
+          { description: 'Fleet Control 30-Day Pilot (5–10 Vehicles · Credited Toward Full Build)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 5000 },
+          { description: 'Optional Post-Pilot Monthly Subscription (Up to 25 Vehicles · Edit for 26–100 / 100+)', billingCycle: 'monthly', quantity: 1, unitPriceZar: 1500 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nPilot fee (R5,000) is credited in full toward the full build if you proceed.\nFull build is staged 50% deposit / 25% mid-build / 25% handover.',
+        notes: 'Includes Vehicle & Driver Register, Document & Disc Expiry Alerts, Maintenance Log, Handovers, Driver Payments/Arrears, Fines Log & Manager Dashboard.',
+      },
+      web_essential: {
+        title: 'Essential Business Website — Mobile-First & WhatsApp Lead Capture',
+        items: [
+          { description: 'Admin & Client Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 1000 },
+          { description: 'Essential Website Build (Up to 5 Pages, Mobile-First, WhatsApp/Call CTAs, SEO Basics)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 5500 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nValid for 14 days. Staged payment: 50% deposit / 25% mid-build / 25% handover.\nTimeline: 1–2 weeks from kickoff.',
+        notes: 'Includes mobile-first design, WhatsApp & call buttons, speed optimization, SEO foundations, Google Business Profile tune-up & analytics.',
+      },
+      web_growth: {
+        title: 'Growth Website + Analytics & Leads Dashboard',
+        items: [
+          { description: 'Admin & Client Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 1500 },
+          { description: 'Software & Analytics Setup Fee (PostHog + Search Console + GBP)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 1500 },
+          { description: 'Growth Website Build (Blog, Booking Flow, Conversion Tracking & Leads Dashboard)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 7000 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nValid for 14 days. Staged payment: 50% deposit / 25% mid-build / 25% handover.\nTimeline: 2–3 weeks from kickoff.',
+        notes: 'Every agreed "and beyond" deliverable is included transparently in scope. Optional monthly SEO & Tracking retainer available at handover.',
+      },
+      seo_foundation: {
+        title: 'SEO & Tracking Retainer — Foundation Tier',
+        items: [
+          { description: 'Monthly SEO & Tracking Retainer (Foundation: Tracking, Search Console, Monthly 1-Page Report & 1 Monthly Fix)', billingCycle: 'monthly', quantity: 1, unitPriceZar: 1500 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nMonthly retainer billed in advance. No lock-in contracts — 30 days notice.\nWe commit to clear monthly actions, transparent reporting, and continuous conversion improvements.',
+        notes: 'Deliverable: 1-page monthly report covering what was done, what moved, and what we fix next.',
+      },
+      seo_growth: {
+        title: 'SEO & Tracking Retainer — Growth Tier',
+        items: [
+          { description: 'Monthly SEO & Tracking Retainer (Growth: Foundation + Google Business Profile Management, Local Citations, 2 Content Pieces & Conversion Fixes)', billingCycle: 'monthly', quantity: 1, unitPriceZar: 4000 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nMonthly retainer billed in advance. 30 days notice.\nIncludes monthly 1-page progress & action report.',
+        notes: 'Founding-client reduced rate available strictly in exchange for a recorded video testimonial & case study after 60 days.',
+      },
+      seo_authority: {
+        title: 'SEO & Tracking Retainer — Authority Tier',
+        items: [
+          { description: 'Monthly SEO & Tracking Retainer (Authority: Growth + Full Content Engine, Link Building, Monthly Strategy Call & Conversion Tests)', billingCycle: 'monthly', quantity: 1, unitPriceZar: 8000 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nMonthly retainer billed in advance. 30 days notice.\nIncludes dedicated founder strategy call & 1-page performance report each month.',
+        notes: 'Built for businesses aiming to dominate local Google & Maps enquiries month after month.',
+      },
+      discovery_sprint: {
+        title: 'Custom System / Dashboard — 1-Week Paid Discovery Sprint',
+        items: [
+          { description: '1-Week Discovery Sprint (Workflow Map, Clickable Prototype & Fixed Build Quote · Credited Toward Full Build)', billingCycle: 'once_off', quantity: 1, unitPriceZar: 3500 },
+        ],
+        terms: 'This document is a pricing quotation and NOT a tax invoice.\nDiscovery Sprint fee (R3,500) is credited in full toward the build if you proceed.\nFull build milestones are staged 50% / 25% / 25% with optional support retainer after launch.',
+        notes: 'Replaces spreadsheet/WhatsApp chaos with a tailored POS, dealership, fleet, or internal operations system.',
+      },
+    };
+
+    root.querySelectorAll('[data-qt-offer]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-qt-offer');
+        const tpl = OFFER_TEMPLATES[key];
+        if (!tpl) return;
+        const ts = Date.now();
+        patchQt((q) => ({
+          ...q,
+          title: tpl.title,
+          items: tpl.items.map((it, idx) => ({ id: `qit_${ts}_${idx}`, ...it })),
+          terms: tpl.terms,
+          notes: tpl.notes,
+        }));
+        showToast(`Loaded "${tpl.title}" template — adjust any ZAR amount as needed!`);
+      });
+    });
 
     const PRESETS = {
       admin: { description: 'Admin & Client Onboarding Fee', billingCycle: 'once_off', quantity: 1, unitPriceZar: 0 },
