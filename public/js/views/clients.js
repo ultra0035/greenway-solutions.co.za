@@ -61,11 +61,16 @@ export function renderClients() {
     ? Math.round(currentProjects.reduce((s, p) => s + getProjectProgress(p), 0) / currentProjects.length)
     : 0;
 
+  const wip = stats.wipStatus || { activeBuilds: 0, cap: 3, atCap: false, overCap: false };
+
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
-        <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Client Handling & Full PM Suite</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Manage Once-Off Staged Projects & Monthly Retainers (Admin/Onboarding, Software Setup, Staged Project & Monthly Fees).</p>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Client Handling & Full PM Suite</h2>
+          <span class="badge ${wip.overCap ? 'badge-red' : wip.atCap ? 'badge-amber' : 'badge-brand'} mono">WIP ${wip.activeBuilds}/${wip.cap} Active Builds</span>
+        </div>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Manage Once-Off Staged Projects & Monthly Retainers · Cap: <strong>${wip.cap} active builds</strong> max · Track Dial 6 SEO handover pitches.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
         <button class="btn" id="pm-new-client">${icon('plus')} New Client</button>
@@ -76,9 +81,9 @@ export function renderClients() {
     <!-- Top KPI Metric Score Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
-        <div class="kpi-label"><span>Current Projects</span><span class="badge badge-brand">${avgProgress}% avg</span></div>
-        <div class="kpi-value">${currentProjects.length}</div>
-        <div class="kpi-meta">${stats.onceOffProjectCount} Once-Off · ${stats.activeRetainerCount} Retainers</div>
+        <div class="kpi-label"><span>WIP Builds (Cap ${wip.cap})</span><span class="badge ${wip.overCap ? 'badge-red' : wip.atCap ? 'badge-amber' : 'badge-brand'}">${wip.overCap ? 'Over Cap' : wip.atCap ? 'At Cap' : 'Healthy'}</span></div>
+        <div class="kpi-value">${wip.activeBuilds} <span class="text-muted" style="font-size:14px">/ ${wip.cap}</span></div>
+        <div class="kpi-meta">${stats.activeRetainerCount} active retainer(s) · ${currentProjects.length} total current</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Active Contract Value</span><span class="badge badge-sky">ZAR · No Tax</span></div>
@@ -93,7 +98,7 @@ export function renderClients() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Total Tracked Time</span><span class="badge">Stopwatch</span></div>
         <div class="kpi-value">${totalTrackedHours}h</div>
-        <div class="kpi-meta">Logged across all client engagements</div>
+        <div class="kpi-meta">Avg task progress ${avgProgress}%</div>
       </div>
     </div>
 
@@ -160,6 +165,17 @@ function renderProjectCards(projects, tab) {
                 ${!com.isRetainer && com.projectFee > 0 ? `<span class="badge badge-brand">Project Fee: <strong class="mono">${formatZar(com.projectFee)}</strong> (${stages.length} stages)</span>` : ''}
                 ${com.isRetainer ? `<span class="badge badge-sky">Monthly: <strong class="mono">${formatZar(com.monthlyFee)}/mo</strong> (Day ${p.billingDay || 1})</span>` : ''}
               </div>
+
+              ${!com.isRetainer ? `
+                <div class="flex flex-wrap gap-2 mt-3" style="gap:6px">
+                  <button class="btn btn-xs ${p.seoPitchedAt ? 'btn-primary' : ''}" data-toggle-seo-pitched="${esc(p.id)}" title="Dial 6: Track SEO retainer pitched at website handover">
+                    ${p.seoPitchedAt ? '✓ SEO Pitched' : '+ Mark SEO Pitched'}
+                  </button>
+                  <button class="btn btn-xs ${p.seoAccepted ? 'btn-primary' : ''}" data-toggle-seo-accepted="${esc(p.id)}" title="Dial 6: Mark client accepted monthly SEO retainer">
+                    ${p.seoAccepted ? '✓ SEO Accepted' : 'Mark SEO Accepted'}
+                  </button>
+                </div>
+              ` : ''}
             </div>
 
             <div>
@@ -795,6 +811,34 @@ export function bindClients(root) {
         projects: s.projects.map((p) => (p.id === id ? { ...p, status: p.status === 'Current' ? 'Old' : 'Current' } : p)),
       }));
       showToast('Updated project archive status');
+    });
+  });
+
+  root.querySelectorAll('[data-toggle-seo-pitched]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-toggle-seo-pitched');
+      const nowIso = new Date().toISOString();
+      store.update((s) => ({
+        ...s,
+        projects: s.projects.map((p) => (p.id === id ? { ...p, seoPitchedAt: p.seoPitchedAt ? null : nowIso } : p)),
+      }));
+      showToast('Updated Dial 6 SEO handover pitch status');
+    });
+  });
+
+  root.querySelectorAll('[data-toggle-seo-accepted]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-toggle-seo-accepted');
+      const nowIso = new Date().toISOString();
+      store.update((s) => ({
+        ...s,
+        projects: s.projects.map((p) => {
+          if (p.id !== id) return p;
+          const next = !p.seoAccepted;
+          return { ...p, seoAccepted: next, seoPitchedAt: next ? (p.seoPitchedAt || nowIso) : p.seoPitchedAt };
+        }),
+      }));
+      showToast('Updated Dial 6 SEO retainer acceptance');
     });
   });
 

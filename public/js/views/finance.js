@@ -926,11 +926,19 @@ export function bindFinance(root) {
     sel.addEventListener('change', () => {
       const id = sel.getAttribute('data-row-quote-status');
       const status = sel.value;
-      store.update((s) => ({
-        ...s,
-        quotes: (s.quotes || []).map((q) => (q.id === id ? { ...q, status } : q)),
-      }));
-      showToast(`Quote marked ${status}`);
+      const nowIso = new Date().toISOString();
+      store.update((s) => {
+        const target = (s.quotes || []).find((q) => q.id === id);
+        const linkedContactId = target?.contactId || (target?.clientId ? s.clients.find((cl) => cl.id === target.clientId)?.contactId : null);
+        return {
+          ...s,
+          quotes: (s.quotes || []).map((q) => (q.id === id ? { ...q, status } : q)),
+          contacts: status === 'Sent' && linkedContactId
+            ? s.contacts.map((c) => (c.id === linkedContactId && !c.offerAt ? { ...c, offerAt: nowIso } : c))
+            : s.contacts,
+        };
+      });
+      showToast(status === 'Sent' ? 'Quote marked Sent (Dial 1 SLA stamped)' : `Quote marked ${status}`);
     });
   });
 
@@ -1045,7 +1053,22 @@ export function bindFinance(root) {
 
     root.querySelector('#qt-switcher')?.addEventListener('change', (e) => store.setUi({ selectedQuoteId: e.target.value }));
     root.querySelector('#qt-num')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, quoteNumber: e.target.value })));
-    root.querySelector('#qt-status')?.addEventListener('change', (e) => patchQt((q) => ({ ...q, status: e.target.value })));
+    root.querySelector('#qt-status')?.addEventListener('change', (e) => {
+      const status = e.target.value;
+      const nowIso = new Date().toISOString();
+      store.update((s) => {
+        const target = (s.quotes || []).find((q) => q.id === qtId);
+        const linkedContactId = target?.contactId || (target?.clientId ? s.clients.find((cl) => cl.id === target.clientId)?.contactId : null);
+        return {
+          ...s,
+          quotes: (s.quotes || []).map((q) => (q.id === qtId ? { ...q, status } : q)),
+          contacts: status === 'Sent' && linkedContactId
+            ? s.contacts.map((c) => (c.id === linkedContactId && !c.offerAt ? { ...c, offerAt: nowIso } : c))
+            : s.contacts,
+        };
+      });
+      if (status === 'Sent') showToast('Quote marked Sent — Dial 1 SLA stamped');
+    });
     root.querySelector('#qt-recipient-link')?.addEventListener('change', (e) => {
       const val = e.target.value;
       if (val.startsWith('contact:')) {

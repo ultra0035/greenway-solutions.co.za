@@ -4,7 +4,7 @@
 //        + Ready Personalized Messages for 1st Outreach, 2nd Outreach & 3rd Outreach (Copy, WhatsApp/Email, Ask GPT, Move Stage)
 //        + Optional "They Replied → Get 3 AI Replies" helper.
 
-import { esc, formatCompact, stageBadgeClass, PIPELINE_STAGES, FOLLOWUP_DAYS, OFFER_VARIANTS, recommendOfferVariant, applyStageTimestamps } from '../data.js';
+import { esc, formatCompact, stageBadgeClass, tierBadgeClass, tierSortRank, PIPELINE_STAGES, FOLLOWUP_DAYS, OFFER_VARIANTS, recommendOfferVariant, applyStageTimestamps } from '../data.js';
 import {
   generateOutreachSequence,
   generateThreeReplies,
@@ -116,10 +116,16 @@ export function renderInbox() {
   const stats = computeAnalytics(state);
   const dueMap = new Map(stats.dueLeads.map((d) => [d.contact.id, d]));
 
-  const contacts = [...(state.contacts || [])].sort((a, b) => {
+  const allContacts = [...(state.contacts || [])];
+  const dncCount = allContacts.filter((c) => Boolean(c.optedOut)).length;
+  const activePool = allContacts.filter((c) => !c.optedOut);
+
+  const contacts = (filter === 'dnc' ? allContacts.filter((c) => Boolean(c.optedOut)) : activePool).sort((a, b) => {
     const aDue = dueMap.has(a.id) ? 1 : 0;
     const bDue = dueMap.has(b.id) ? 1 : 0;
     if (bDue !== aDue) return bDue - aDue;
+    const tDiff = tierSortRank(a.tier) - tierSortRank(b.tier);
+    if (tDiff !== 0) return tDiff;
     const aUn = a.stage === 'Uncontacted' ? 1 : 0;
     const bUn = b.stage === 'Uncontacted' ? 1 : 0;
     if (bUn !== aUn) return bUn - aUn;
@@ -132,7 +138,7 @@ export function renderInbox() {
     if (filter === 'replied' && !['Replied', 'Call', 'Interested', 'Offer', 'Booked Meeting'].includes(c.stage)) return false;
     if (searchLeadQ.trim()) {
       const q = searchLeadQ.toLowerCase();
-      const hay = `${c.company} ${c.name} ${c.industry} ${c.location || ''} ${c.phone}`.toLowerCase();
+      const hay = `${c.company} ${c.name} ${c.industry} ${c.location || ''} ${c.phone} ${c.door || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -153,7 +159,13 @@ export function renderInbox() {
   const activeTab = ui.outreachStageTab || defaultTab;
 
   const seqCached = activeContact ? gptSeqCache.get(`${activeContact.id}:${channel}`) : null;
-  const sequence = seqCached?.sequence || (activeContact ? generateOutreachSequence(activeContact, channel) : null);
+  const rawSequence = seqCached?.sequence || (activeContact ? generateOutreachSequence(activeContact, channel) : null);
+  const sequence = rawSequence && activeContact?.hook && !seqCached && channel === 'whatsapp'
+    ? {
+        ...rawSequence,
+        first: { ...rawSequence.first, body: activeContact.hook },
+      }
+    : rawSequence;
   const currentDraft = sequence
     ? activeTab === '2nd'
       ? sequence.second
@@ -171,7 +183,7 @@ export function renderInbox() {
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Outreach Prep Desk</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Simple manual outreach — copy personalized <strong>1st, 2nd &amp; 3rd Outreach</strong> messages built from your scraped lead data, send manually, and update the stage yourself.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Sorted <strong>Tier A first</strong> · POPIA opted-out leads auto-hidden (${dncCount} DNC) · Pace target: <strong>15–20/day Mon–Fri</strong>.</p>
       </div>
       <div class="channel-switcher" role="tablist" aria-label="Outreach Channel">
         <button class="channel-tab ${channel === 'whatsapp' ? 'active-wa' : ''}" data-inbox-channel="whatsapp" role="tab">
@@ -185,7 +197,7 @@ export function renderInbox() {
       </div>
     </div>
 
-    <!-- Top 4 Manual-Tracking KPI Cards (Zero WhatsApp/Email Response Rate Clutter) -->
+    <!-- Top 4 Manual-Tracking KPI Cards -->
     <div class="kpi-grid">
       <div class="kpi-card">
         <div class="kpi-label"><span>Uncontacted Ready</span><span class="badge badge-sky">1st Outreach</span></div>
@@ -203,13 +215,13 @@ export function renderInbox() {
         <div class="kpi-meta">Waiting for lead reply</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Replied & Progressed</span><span class="badge badge-brand">${stats.manualReplyRatePct}%</span></div>
+        <div class="kpi-label"><span>Replied &amp; Progressed</span><span class="badge badge-brand">${stats.manualReplyRatePct}%</span></div>
         <div class="kpi-value">${stats.repliedCount}</div>
-        <div class="kpi-meta">Manually moved to Replied → Won</div>
+        <div class="kpi-meta">${dncCount} opted-out (POPIA DNC)</div>
       </div>
     </div>
 
-    ${!contacts.length ? `
+    ${!allContacts.length ? `
       <div class="card" style="text-align:center;padding:44px 20px">
         <h3 style="margin:0 0 6px;font-size:17px">No Leads Loaded Yet</h3>
         <p class="text-muted text-sm" style="max-width:440px;margin:0 auto 16px">
@@ -226,29 +238,34 @@ export function renderInbox() {
         <div class="inbox-pane">
           <div style="padding:11px 12px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:8px">
             <input class="input" id="outreach-search" placeholder="Search business, niche, location..." value="${esc(searchLeadQ)}" style="padding:7px 10px;font-size:12.5px" />
-            <div class="tabs" style="width:100%;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:3px">
-              <button class="tab-btn ${filter === 'all' ? 'active' : ''}" data-inbox-filter="all" style="padding:5px 3px;font-size:11px;text-align:center">All (${contacts.length})</button>
-              <button class="tab-btn ${filter === 'uncontacted' ? 'active' : ''}" data-inbox-filter="uncontacted" style="padding:5px 3px;font-size:11px;text-align:center">New (${stats.uncontactedCount})</button>
-              <button class="tab-btn ${filter === 'due' ? 'active' : ''}" data-inbox-filter="due" style="padding:5px 3px;font-size:11px;text-align:center">Due (${stats.dueTotalCount})</button>
-              <button class="tab-btn ${filter === 'replied' ? 'active' : ''}" data-inbox-filter="replied" style="padding:5px 3px;font-size:11px;text-align:center">Replied</button>
+            <div class="tabs" style="width:100%;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:2px">
+              <button class="tab-btn ${filter === 'all' ? 'active' : ''}" data-inbox-filter="all" style="padding:5px 2px;font-size:10.5px;text-align:center">All</button>
+              <button class="tab-btn ${filter === 'uncontacted' ? 'active' : ''}" data-inbox-filter="uncontacted" style="padding:5px 2px;font-size:10.5px;text-align:center">New</button>
+              <button class="tab-btn ${filter === 'due' ? 'active' : ''}" data-inbox-filter="due" style="padding:5px 2px;font-size:10.5px;text-align:center">Due</button>
+              <button class="tab-btn ${filter === 'replied' ? 'active' : ''}" data-inbox-filter="replied" style="padding:5px 2px;font-size:10.5px;text-align:center">Reply</button>
+              <button class="tab-btn ${filter === 'dnc' ? 'active' : ''}" data-inbox-filter="dnc" style="padding:5px 2px;font-size:10.5px;text-align:center">DNC (${dncCount})</button>
             </div>
           </div>
           <div class="inbox-list">
             ${filteredContacts.map((c) => {
               const due = dueMap.get(c.id);
+              const tier = String(c.tier || '').toUpperCase();
               return `
                 <button class="inbox-thread-item ${c.id === activeId ? 'active' : ''}" data-select-thread="${esc(c.id)}">
                   <div class="flex items-center justify-between gap-2" style="width:100%">
                     <span class="font-semibold text-sm truncate">${esc(c.company)}</span>
-                    ${due
-                      ? `<span class="badge badge-amber" style="font-size:9.5px;flex-shrink:0">⏰ ${due.daysInStage}d</span>`
-                      : c.rating > 0
-                        ? `<span class="mono text-xs" style="color:var(--amber);flex-shrink:0">★${c.rating.toFixed(1)}</span>`
-                        : ''}
+                    <div class="flex items-center gap-1" style="flex-shrink:0">
+                      ${tier ? `<span class="badge ${tierBadgeClass(tier)} mono" style="font-size:9px;padding:1px 5px">${esc(tier)}</span>` : ''}
+                      ${due
+                        ? `<span class="badge badge-amber" style="font-size:9.5px">⏰ ${due.daysInStage}d</span>`
+                        : c.rating > 0
+                          ? `<span class="mono text-xs" style="color:var(--amber)">★${c.rating.toFixed(1)}</span>`
+                          : ''}
+                    </div>
                   </div>
                   <div class="flex items-center justify-between gap-2 text-xs text-muted" style="width:100%">
                     <span class="truncate">${esc(c.industry)}${c.location ? ` · ${esc(c.location.split(',')[0])}` : ''}</span>
-                    <span class="badge ${stageBadgeClass(c.stage)}" style="font-size:10px;padding:1px 6px;flex-shrink:0">${esc(c.stage)}</span>
+                    <span class="badge ${c.optedOut ? 'badge-red' : stageBadgeClass(c.stage)}" style="font-size:10px;padding:1px 6px;flex-shrink:0">${c.optedOut ? 'DNC' : esc(c.stage)}</span>
                   </div>
                 </button>
               `;
@@ -279,18 +296,23 @@ export function renderInbox() {
                 </div>
 
                 <div class="flex items-center gap-2 flex-wrap">
-                  <select class="select" id="inbox-offer-select" title="Offer Variant (Personalised Offer Matrix)" style="width:190px;padding:6px 10px;font-size:12px">
+                  <select class="select" id="inbox-offer-select" title="Offer Variant (Personalised Offer Matrix)" style="width:180px;padding:6px 10px;font-size:12px">
                     ${OFFER_VARIANTS.map((v) => `<option value="${esc(v.id)}" ${(activeContact.offerVariant || recommendOfferVariant(activeContact)) === v.id ? 'selected' : ''}>🎯 ${esc(v.short)}</option>`).join('')}
                   </select>
-                  <select class="select" id="inbox-stage-select" style="width:165px;padding:6px 10px;font-size:12.5px">
+                  <select class="select" id="inbox-stage-select" style="width:155px;padding:6px 10px;font-size:12.5px">
                     ${PIPELINE_STAGES.map((st, idx) => `<option value="${esc(st)}" ${activeContact.stage === st ? 'selected' : ''}>${idx + 1}. ${esc(st)}</option>`).join('')}
                   </select>
+                  <button class="btn btn-xs ${activeContact.proposalRequestedAt ? 'btn-primary' : ''}" id="inbox-toggle-proposal" title="Start 24h Dial 1 SLA timer">${activeContact.proposalRequestedAt ? '⚡ Proposal Logged' : '+ Proposal Req'}</button>
+                  <button class="btn btn-xs ${activeContact.optedOut ? 'btn-primary' : ''}" id="inbox-toggle-dnc" title="POPIA Do-Not-Contact toggle">${activeContact.optedOut ? 'Restore from DNC' : 'Opt Out (DNC)'}</button>
                   <button class="btn btn-xs btn-danger" id="inbox-del-contact">Delete</button>
                 </div>
               </div>
 
               <!-- Opportunity Badges & Review Quote -->
               <div class="flex flex-wrap gap-2 mt-3">
+                ${activeContact.tier ? `<span class="badge ${tierBadgeClass(activeContact.tier)} mono">Tier ${esc(activeContact.tier)}${activeContact.digitalGapScore ? ` · Gap ${activeContact.digitalGapScore}/10` : ''}</span>` : ''}
+                ${activeContact.door ? `<span class="badge badge-sky">${esc(activeContact.door)}</span>` : ''}
+                ${activeContact.optedOut ? `<span class="badge badge-red">POPIA DNC — Hidden from active Outreach</span>` : ''}
                 ${(activeContact.opportunityFlags || []).map((f) => `<span class="badge ${f === 'Running Google Ads' ? 'badge-sky' : f === 'No Website' || f.startsWith('DIY') ? 'badge-amber' : 'badge-brand'}">${esc(f)}</span>`).join('')}
                 ${activeContact.website ? `<a class="badge" href="${esc(activeContact.website.startsWith('http') ? activeContact.website : `https://${activeContact.website}`)}" target="_blank" style="color:var(--sage);text-decoration:none">🌐 ${esc(activeContact.website.replace(/^https?:\/\//, '').slice(0, 32))} ↗</a>` : ''}
                 ${activeContact.googleMapsUrl ? `<a class="badge" href="${esc(activeContact.googleMapsUrl)}" target="_blank" style="color:var(--sky);text-decoration:none">🗺 Google Maps ↗</a>` : ''}
@@ -459,6 +481,43 @@ export function bindInbox(root) {
 
   root.querySelector('#inbox-stage-select')?.addEventListener('change', (e) => {
     moveLeadStageManually(activeContact.id, e.target.value);
+  });
+
+  root.querySelector('#inbox-toggle-proposal')?.addEventListener('click', () => {
+    const nowIso = new Date().toISOString();
+    const clearing = Boolean(activeContact.proposalRequestedAt);
+    store.update((s) => ({
+      ...s,
+      contacts: s.contacts.map((x) =>
+        x.id === activeContact.id
+          ? { ...x, proposalRequestedAt: clearing ? null : nowIso }
+          : x
+      ),
+      automationLog: [
+        { id: `al_${Date.now()}`, timestamp: nowIso, text: `${activeContact.company}: ${clearing ? 'Cleared proposal request SLA.' : 'Logged Proposal Requested (24h Dial 1 SLA started).'}` },
+        ...(s.automationLog || []),
+      ].slice(0, 40),
+    }));
+    showToast(clearing ? 'Cleared proposal SLA timer' : `Dial 1 SLA started — send quote to ${activeContact.company} within 24h!`);
+  });
+
+  root.querySelector('#inbox-toggle-dnc')?.addEventListener('click', () => {
+    const nextOpt = !activeContact.optedOut;
+    const nowIso = new Date().toISOString();
+    store.update((s) => ({
+      ...s,
+      contacts: s.contacts.map((x) =>
+        x.id === activeContact.id ? { ...x, optedOut: nextOpt } : x
+      ),
+      automationLog: [
+        { id: `al_${Date.now()}`, timestamp: nowIso, text: `${activeContact.company}: ${nextOpt ? 'Marked POPIA Opt-Out (DNC).' : 'Restored from DNC list.'}` },
+        ...(s.automationLog || []),
+      ].slice(0, 40),
+    }));
+    if (nextOpt && store.ui.inboxFilter !== 'dnc') {
+      store.setUi({ inboxContactId: null });
+    }
+    showToast(nextOpt ? `${activeContact.company} moved to POPIA DNC (hidden from Outreach)` : `${activeContact.company} restored from DNC`);
   });
 
   root.querySelector('#inbox-del-contact')?.addEventListener('click', () => {

@@ -11,6 +11,7 @@ import {
   FOLLOWUP_DAYS,
   STUCK_DAYS_THRESHOLD,
   GROWTH_TARGETS,
+  EXECUTION_TARGETS,
   LEAD_ORIGINS,
   OFFER_VARIANTS,
   getLeadOriginLabel,
@@ -21,12 +22,59 @@ import {
   calculateProjectCommercials,
   daysSince,
   formatCompact,
+  formatZar,
   normalizeSaPhone,
   todayIso,
 } from './data.js';
 
-const DIY_SITE_RE = /(lovable\.app|wixsite\.com|linktr\.ee|carrd\.co|business\.site|weebly\.com|wordpress\.com|blogspot\.com|sites\.google\.com|facebook\.com|instagram\.com|tiktok\.com)/i;
+const SOCIAL_ONLY_HOSTS_RE = /(facebook\.com|instagram\.com|tiktok\.com|fb\.me|wa\.me|whatsapp\.com)/i;
+const DIY_HOST_RE = /(wixsite\.com|wix\.com|weebly\.com|blogspot\.|sites\.google\.com|business\.site|godaddysites\.com|lovable\.app|wordpress\.com|yolasite|webnode|jimdo|mystrikingly|carrd\.co|square\.site|myshopify\.com|linktr\.ee)/i;
+const DIY_SITE_RE = /(lovable\.app|wixsite\.com|linktr\.ee|carrd\.co|business\.site|weebly\.com|wordpress\.com|blogspot\.|sites\.google\.com|godaddysites\.com|yolasite|webnode|jimdo|mystrikingly|square\.site|myshopify\.com|facebook\.com|instagram\.com|tiktok\.com|fb\.me|wa\.me|whatsapp\.com)/i;
 const AD_REDIRECT_RE = /google\.com\/aclk/i;
+const SA_MOBILE_LOCAL_RE = /^0(6\d|7\d|8[1-4])\d{7}$/;
+
+const CHAIN_KEYWORDS = [
+  'avis ', 'budget rent', 'hertz', 'europcar', 'tempest', 'first car rental', 'bidvest',
+  'dhl', 'fedex', 'ups ', 'aramex', 'courier guy', 'fastway', 'dawn wing', 'pargo',
+  'ram hand', 'dsv', 'kwikfit', 'kwik fit', 'midas', 'tiger wheel', 'supa quick',
+  'makro', 'builders ', 'cashbuild', 'pick n pay', 'uber', 'bolt ', 'indrive',
+];
+
+const FRANCHISE_BRANDS = [
+  'toyota', 'volkswagen', 'vw ', 'bmw', 'mercedes', 'audi', 'ford ', 'nissan',
+  'hyundai', 'kia ', 'mazda', 'suzuki', 'honda', 'renault', 'isuzu', 'jaguar',
+  'land rover', 'volvo', 'chery', 'haval', 'gwm', 'mahindra', 'peugeot', 'citroen',
+  'opel', 'mini ', 'jeep', 'fiat', 'alfa', 'subaru', 'lexus', 'porsche', 'ktm',
+  'yamaha', 'ducati', 'harley', 'motus', 'super group', 'barloworld', 'cmh', 'ai mobility',
+];
+
+export function toLocalSaDigits(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.startsWith('27') && digits.length === 11) return `0${digits.slice(2)}`;
+  if (digits.startsWith('0027') && digits.length === 13) return `0${digits.slice(4)}`;
+  return digits;
+}
+
+export function isSaMobileNumber(phone) {
+  return SA_MOBILE_LOCAL_RE.test(toLocalSaDigits(phone));
+}
+
+export function classifyNicheGroup(industry = '', company = '') {
+  const text = `${industry} ${company}`.toLowerCase();
+  if (/courier|delivery|same-day/.test(text)) return { nicheGroup: 'courier_delivery', offerLabel: 'A. Fleet Control' };
+  if (/motorbike rent|bike rent|scooter hire|scooter rent/.test(text)) return { nicheGroup: 'bike_scooter_rental', offerLabel: 'A. Fleet Control' };
+  if (/car hire|car rental|rent to own|vehicle rent/.test(text)) return { nicheGroup: 'car_hire_independent', offerLabel: 'A. Fleet Control' };
+  if (/taxi|shuttle|airport transfer|e-hailing/.test(text)) return { nicheGroup: 'taxi_shuttle', offerLabel: 'A. Fleet Control' };
+  if (/equipment hire|plant hire|towing/.test(text)) return { nicheGroup: 'equipment_towing', offerLabel: 'A. Fleet Control' };
+  if (/used car|car dealer|auto dealer|dealership/.test(text)) return { nicheGroup: 'dealers_used_car', offerLabel: 'D. Dealership manager' };
+  if (/motorcycle dealer|bike dealer|scooter dealer/.test(text)) return { nicheGroup: 'dealers_motorcycle', offerLabel: 'D. Dealership manager' };
+  if (/plumb|drain/.test(text)) return { nicheGroup: 'plumbers', offerLabel: 'B. Websites' };
+  if (/electric|solar|inverter/.test(text)) return { nicheGroup: 'electricians_solar', offerLabel: 'B. Websites' };
+  if (/aircon|hvac|gate motor|cctv|security install/.test(text)) return { nicheGroup: 'aircon_gate_cctv', offerLabel: 'B. Websites' };
+  if (/pest|clean|pool/.test(text)) return { nicheGroup: 'pest_clean_pool', offerLabel: 'B. Websites' };
+  if (/mechanic|panel beat|tyre|detailing|auto repair/.test(text)) return { nicheGroup: 'mechanics_auto', offerLabel: 'B. Websites' };
+  return { nicheGroup: 'general', offerLabel: 'B. Websites' };
+}
 
 const SAMPLE_PROFILES = [
   { name: 'Bongani Zwane', company: 'Soweto Craft Burgers', industry: 'Food & Hospitality', phone: '+27 78 441 9082', email: 'bongani@sowetocraft.co.za', website: '', platform: 'TikTok', handle: '@sowetocraftburgers', location: 'Soweto, Johannesburg', rating: 4.8, reviewCount: 142, businessHours: 'Open daily 10am–9pm', likes: 215000, followers: 31400, extractedInfo: 'High viral engagement, taking orders manually via DMs — no website.' },
@@ -37,59 +85,180 @@ const SAMPLE_PROFILES = [
 
 export function scoreLead(lead) {
   const flags = [];
-  let points = 0;
+  const rawFlags = [];
+  let legacyPoints = 0;
 
+  const company = String(lead.company || '').trim();
+  const namePad = ` ${company.toLowerCase()} `;
   const website = String(lead.website || '').trim();
-  const isRunningAds = Boolean(lead.runningGoogleAds) || AD_REDIRECT_RE.test(website);
-  const isDiySite = Boolean(website) && !isRunningAds && DIY_SITE_RE.test(website);
-  const hasRealWebsite = Boolean(website) && !isRunningAds;
+  const webLower = website.toLowerCase();
+  const isRunningAds = Boolean(lead.runningGoogleAds) || Boolean(lead.sponsored) || AD_REDIRECT_RE.test(website);
+  const isSocialOnly = Boolean(website) && !isRunningAds && SOCIAL_ONLY_HOSTS_RE.test(webLower);
+  const isDiySite = Boolean(website) && !isRunningAds && !isSocialOnly && DIY_HOST_RE.test(webLower);
+  const hasRealWebsite = Boolean(website) && !isRunningAds && !isSocialOnly;
 
+  const isChain = CHAIN_KEYWORDS.some((kw) => namePad.includes(kw));
+  const isFranchise = FRANCHISE_BRANDS.some((kw) => namePad.includes(kw));
+  const isMobile = isSaMobileNumber(lead.phone);
+  const reviews = Number(lead.reviewCount) || 0;
+  const rating = Number(lead.rating) || 0;
+  const hasStock = lead.stockCount !== null && lead.stockCount !== undefined && lead.stockCount !== '';
+  const stockCount = hasStock ? Number(lead.stockCount) : null;
+
+  // V6 Digital Gap Score (0-10, exact parity with scripts/score_leads.py)
+  let gap = 0;
+  if (!website || isSocialOnly) {
+    gap += 4;
+    rawFlags.push(isSocialOnly ? 'social_only' : 'no_website');
+  } else if (isDiySite) {
+    gap += 3;
+    rawFlags.push('diy_site');
+  }
+  if (isRunningAds) {
+    gap += 2;
+    rawFlags.push('running_google_ads');
+  }
+  if (reviews >= 50) {
+    gap += 1;
+    rawFlags.push('high_reviews_50+');
+  }
+  if (isMobile) {
+    gap += 1;
+    rawFlags.push('mobile_ready');
+  }
+  if (rating >= 4.2) {
+    gap += 1;
+  }
+  if (rating > 0 && rating < 3.8) {
+    gap -= 2;
+    rawFlags.push('low_rating');
+  }
+  if (reviews > 0 && reviews < 10) {
+    gap -= 2;
+    rawFlags.push('few_reviews');
+  }
+  if (reviews > 500) {
+    gap -= 2;
+    rawFlags.push('high_volume_outlier');
+  }
+  const digitalGapScore = Math.max(0, Math.min(10, gap));
+
+  // Classify Niche Group & Offer Track
+  const classified = classifyNicheGroup(lead.industry || '', company);
+  const nicheGroup = lead.nicheGroup || classified.nicheGroup;
+  const offerLabel = classified.offerLabel;
+  const isDealer = nicheGroup.startsWith('dealers_');
+
+  // Dealer Buy Score (0-10)
+  let dealerBuyScore = null;
+  if (isDealer) {
+    let d = isFranchise ? -3 : 2;
+    if (isFranchise) rawFlags.push('franchise_check');
+    if (stockCount !== null && !Number.isNaN(stockCount)) {
+      if (stockCount >= 15 && stockCount <= 80) {
+        d += 3;
+        rawFlags.push('ideal_stock_15_80');
+      } else if (stockCount >= 8 && stockCount <= 14) {
+        d += 1;
+      } else if (stockCount > 80) {
+        d -= 2;
+        rawFlags.push('large_stock_80+');
+      }
+    }
+    if (isRunningAds) d += 2;
+    if (!hasRealWebsite || isDiySite) d += 2;
+    if (isMobile) d += 1;
+    if (rating >= 4.0 && reviews >= 20) d += 1;
+    dealerBuyScore = Math.max(0, Math.min(10, d));
+  }
+
+  // Tier assignment (A / B / C / X)
+  let tier = 'C';
+  if (isChain) {
+    rawFlags.push('chain_excluded');
+    tier = 'X';
+  } else if (isDealer && stockCount !== null && dealerBuyScore !== null) {
+    tier = dealerBuyScore >= 7 && isMobile ? 'A' : dealerBuyScore >= 4 ? 'B' : 'C';
+  } else {
+    tier = digitalGapScore >= 7 && isMobile ? 'A' : digitalGapScore >= 4 ? 'B' : 'C';
+  }
+
+  // Door & Hook (personalized opener aligned to execution-plan.md & score_leads.py)
+  const starsText = rating > 0 ? `${rating.toFixed(1)}★` : 'great';
+  let door = 'Free 48h Homepage Mockup';
+  let hook = `Saw ${company} has ${starsText} from ${reviews} reviews. Happy to mock up a sharp mobile homepage free in 48h — keep the design either way.`;
+  if (isDealer) {
+    door = 'Free Stock & Enquiry Audit';
+    hook = `Saw ${company} has ${starsText} (${reviews} reviews). Quick question — how are you tracking showroom stock and WhatsApp/AutoTrader enquiries in one place?`;
+  } else if (offerLabel === 'A. Fleet Control') {
+    door = '60s Fleet Demo / Paid Pilot';
+    hook = `Hi ${company} team, Aaron from Greenway Solutions here. Came across you on Google Maps — quick question: are you still tracking vehicles, disc expiries, and drivers on spreadsheets/WhatsApp?`;
+  } else if (isRunningAds) {
+    door = 'Free Landing-Page Audit';
+    hook = `Saw ${company} running Google Ads (${starsText}). Happy to send a free 1-page audit showing if those clicks turn into WhatsApp calls.`;
+  } else if (isDiySite) {
+    door = 'Free 1-Page Site Audit';
+    hook = `Clicked through to ${company}'s starter site from Google Maps — spotted 3 mobile fixes likely costing calls. Mind if I send a free 1-page audit?`;
+  } else if (nicheGroup === 'plumbers' && (!website || isSocialOnly)) {
+    door = 'Free Emergency Tap-to-WhatsApp Mockup';
+    hook = `Saw ${company} has ${starsText} from ${reviews} reviews but no website link for emergency searches. Mind if I mock up a tap-to-WhatsApp page free in 48h?`;
+  }
+
+  // Preserve readable UI opportunityFlags + heatScore for backward compatibility
   if (!hasRealWebsite && !isRunningAds) {
     flags.push('No Website');
-    points += 3;
+    legacyPoints += 3;
   }
   if (isRunningAds) {
     flags.push('Running Google Ads');
-    points += 3;
+    legacyPoints += 3;
   }
   if (isDiySite) {
     flags.push('DIY / Free Site');
-    points += 2;
+    legacyPoints += 2;
   }
-
-  const reviews = Number(lead.reviewCount) || 0;
-  const rating = Number(lead.rating) || 0;
   if (reviews >= 50) {
     flags.push('High Reviews (50+)');
-    points += 2;
+    legacyPoints += 2;
   } else if (reviews > 0 && reviews < 15) {
     flags.push('Low Reviews (<15)');
-    points += 1;
+    legacyPoints += 1;
   }
   if (rating > 0 && rating < 4.2) {
     flags.push(`Low Rating (${rating.toFixed(1)}★)`);
-    points += 2;
+    legacyPoints += 2;
   }
-
+  if (isChain) flags.push('Chain Excluded');
+  if (isFranchise && isDealer) flags.push('Franchise Check');
   if (/24\s*hour/i.test(String(lead.businessHours || ''))) {
     flags.push('Open 24h');
-    points += 1;
+    legacyPoints += 1;
   }
-
   if ((Number(lead.followers) || 0) >= 15000 || (Number(lead.likes) || 0) >= 80000) {
     flags.push('High Engagement');
-    points += 3;
+    legacyPoints += 3;
   }
   if (lead.phone && String(lead.phone).trim()) {
     flags.push('WhatsApp Ready');
-    points += 2;
+    legacyPoints += 2;
   }
   if (lead.email && String(lead.email).trim()) {
-    points += 1;
+    legacyPoints += 1;
   }
 
-  const heatScore = points >= 6 ? 'Hot' : points >= 3 ? 'Warm' : 'Cold';
-  return { heatScore, opportunityFlags: [...new Set(flags)] };
+  const heatScore = tier === 'X' ? 'Cold' : (tier === 'A' || legacyPoints >= 6) ? 'Hot' : (tier === 'B' || legacyPoints >= 3) ? 'Warm' : 'Cold';
+  return {
+    heatScore,
+    opportunityFlags: [...new Set(flags)],
+    digitalGapScore,
+    dealerBuyScore,
+    tier,
+    nicheGroup,
+    offerLabel,
+    door,
+    hook,
+    flags: [...new Set(rawFlags)],
+  };
 }
 
 export function normalizePhone(phone) {
@@ -244,10 +413,10 @@ function buildLeadSummary(lead) {
 }
 
 /**
- * Parses Google Maps scraper CSVs (both Instant Data Scraper format like `google_(1).csv`
- * and standard named CSV exports) into rich, scored, deduplicated Lead Sorter queue entries.
+ * Parses Google Maps scraper CSVs (Instant Data Scraper, standard named CSVs, AND pre-scored
+ * `score_leads.py` CSVs) into rich, Tier A/B/C/X scored, deduplicated Lead Sorter entries.
  */
-export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride = '', existingContacts = [] } = {}) {
+export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride = '', batchId = '', existingContacts = [] } = {}) {
   const rows = parseCsvRows(csvText);
   if (rows.length < 2) return [];
 
@@ -275,6 +444,17 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     location: findCol(/^(address|location|street|city|area|suburb)$/, /address|location|street|city/),
     hours: findCol(/^(hours|open|opening hours|business hours)$/, /hours/),
     reviewSnippet: findCol('ah5ghc', /snippet|review.*text|highlight|comment|notes|description/),
+    // V6 optional pre-scored / dealer / batch columns
+    sponsored: findCol('sponsored', 'is_ad', /^(ad|promoted)$/),
+    stockCount: findCol('stock_count', 'stock', /stock.*count/),
+    tier: findCol('tier', 'lead_tier'),
+    digitalGapScore: findCol('digital_gap_score', 'gap_score'),
+    dealerBuyScore: findCol('dealer_buy_score', 'dealer_score'),
+    nicheGroup: findCol('niche_group'),
+    door: findCol('door', 'entry_door'),
+    hook: findCol('hook', 'opener_hook'),
+    batchIdCol: findCol('batch_id', 'batch'),
+    flagsCol: findCol('flags'),
   };
 
   // Extra W4Efsd columns in Instant Data Scraper hold shifting address & hours tokens
@@ -308,7 +488,13 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     phone = normalizeSaPhone(phone);
 
     const email = get(colMap.email);
-    const { website, runningGoogleAds } = cleanWebsiteUrl(get(colMap.website));
+    const { website, runningGoogleAds: urlIsAd } = cleanWebsiteUrl(get(colMap.website));
+    const sponsoredRaw = get(colMap.sponsored).toLowerCase();
+    const runningGoogleAds = urlIsAd || ['1', 'true', 'yes', 'sponsored', 'ad'].includes(sponsoredRaw);
+
+    const rawStock = get(colMap.stockCount);
+    const stockDigits = rawStock.replace(/[^\d]/g, '');
+    const stockCount = stockDigits ? Number(stockDigits) : null;
 
     let location = get(colMap.location);
     let businessHours = get(colMap.hours);
@@ -352,6 +538,8 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
       email,
       website,
       runningGoogleAds,
+      sponsored: runningGoogleAds,
+      stockCount,
       location,
       rating,
       reviewCount,
@@ -361,6 +549,7 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
       likes: 0,
       followers: 0,
       saveDate,
+      batchId: String(batchId || '').trim() || get(colMap.batchIdCol) || '',
       confidence: 96,
       dealValueZar: 0,
       stage: 'Uncontacted',
@@ -368,16 +557,53 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     };
 
     draft.extractedInfo = buildLeadSummary(draft);
-    const { heatScore, opportunityFlags } = scoreLead(draft);
+    const computed = scoreLead(draft);
+
+    // Pre-scored CSV pass-through when columns are present
+    const preTier = get(colMap.tier).toUpperCase();
+    const validPreTier = ['A', 'B', 'C', 'X'].includes(preTier) ? preTier : '';
+    const preGap = get(colMap.digitalGapScore);
+    const preDealer = get(colMap.dealerBuyScore);
+    const preNicheGroup = get(colMap.nicheGroup);
+    const preDoor = get(colMap.door);
+    const preHook = get(colMap.hook);
+    const preFlagsRaw = get(colMap.flagsCol);
+
+    const tier = validPreTier || computed.tier;
+    const digitalGapScore = preGap !== '' && !Number.isNaN(Number(preGap))
+      ? Math.max(0, Math.min(10, Math.round(Number(preGap))))
+      : computed.digitalGapScore;
+    const dealerBuyScore = preDealer !== '' && !Number.isNaN(Number(preDealer))
+      ? Math.max(0, Math.min(10, Math.round(Number(preDealer))))
+      : computed.dealerBuyScore;
+    const nicheGroup = preNicheGroup || computed.nicheGroup;
+    const door = preDoor || computed.door;
+    const hook = preHook || computed.hook;
+    const rawFlags = preFlagsRaw
+      ? [...new Set([...preFlagsRaw.split(/[|,;]/).map((f) => f.trim()).filter(Boolean), ...computed.flags])]
+      : computed.flags;
+
     const duplicate = findDuplicateContact(draft, seenSoFar);
+    const isDncMatch = Boolean(duplicate?.optedOut);
+    const isExcludedTier = tier === 'X';
 
     const finalized = {
       ...draft,
-      heatScore,
-      opportunityFlags,
+      heatScore: computed.heatScore,
+      opportunityFlags: computed.opportunityFlags,
+      tier,
+      digitalGapScore,
+      dealerBuyScore,
+      nicheGroup,
+      offerLabel: computed.offerLabel,
+      door,
+      hook,
+      flags: rawFlags,
       isDuplicate: Boolean(duplicate),
+      isDncMatch,
+      isExcludedTier,
       duplicateOfId: duplicate ? duplicate.id : null,
-      selected: !duplicate,
+      selected: !duplicate && !isDncMatch && !isExcludedTier,
     };
 
     leads.push(finalized);
@@ -1341,6 +1567,202 @@ export function computeAnalytics(state, nowDate = new Date()) {
   const vatThresholdPct = Math.min(100, Math.round((collectedZar / SA_VAT_THRESHOLD_ZAR) * 1000) / 10);
   const monthlyRevenue = [...monthlyMap.values()].sort((a, b) => a.month.localeCompare(b.month));
 
+  // ---------- 8. V6 EXECUTION PLAN: WIP CAP, DEALERSHIP GATE, 6 DIALS & DAILY DUMP ----------
+  const activeOnceOffBuilds = projects.filter((p) => p.status === 'Current' && p.billingType !== 'monthly_retainer');
+  const wipStatus = {
+    activeBuilds: activeOnceOffBuilds.length,
+    cap: EXECUTION_TARGETS.wipCap,
+    atCap: activeOnceOffBuilds.length === EXECUTION_TARGETS.wipCap,
+    overCap: activeOnceOffBuilds.length > EXECUTION_TARGETS.wipCap,
+  };
+
+  // Dealership Validation Gate: x/10 conversations · x/3 paid sprint/pilot/won
+  const dealerContacts = enrichedContacts.filter((c) => {
+    const ng = c.nicheGroup || classifyNicheGroup(c.industry || '', c.company || '').nicheGroup;
+    return String(ng || '').startsWith('dealers_');
+  });
+  const dealerConvos = dealerContacts.filter((c) => REPLIED_OR_BEYOND.has(c.stage) || Boolean(c.firstReplyAt)).length;
+  const dealerPaid = dealerContacts.filter((c) => c.stage === 'Won' || Boolean(c.wonAt)).length;
+  const dealerGate = {
+    totalLeads: dealerContacts.length,
+    conversations: dealerConvos,
+    paidOrSprint: dealerPaid,
+    targetConvos: EXECUTION_TARGETS.dealerGateConvos,
+    targetPaid: EXECUTION_TARGETS.dealerGatePaid,
+    unlocked: dealerPaid >= EXECUTION_TARGETS.dealerGatePaid,
+  };
+
+  // 6 Dials Weekly Scorecard & Tripwires (execution-plan.md §2)
+  // Dial 1: Proposal sent within <=24h of request
+  const proposalReqLeads = enrichedContacts.filter((c) => Boolean(c.proposalRequestedAt));
+  let proposalsWithin24h = 0;
+  let proposalsOverdue24h = 0;
+  let proposalsOwed = 0;
+  for (const c of proposalReqLeads) {
+    if (c.offerAt) {
+      const hrs = diffHoursBetween(c.proposalRequestedAt, c.offerAt);
+      if (hrs !== null && hrs <= EXECUTION_TARGETS.proposalSlaHours) proposalsWithin24h += 1;
+      else proposalsOverdue24h += 1;
+    } else {
+      const hrsWaiting = diffHoursBetween(c.proposalRequestedAt, nowDate.toISOString());
+      proposalsOwed += 1;
+      if (hrsWaiting !== null && hrsWaiting > EXECUTION_TARGETS.proposalSlaHours) proposalsOverdue24h += 1;
+    }
+  }
+  const d1Pct = proposalReqLeads.length > 0 ? Math.round((proposalsWithin24h / proposalReqLeads.length) * 100) : null;
+
+  // Dial 2: Cold reply rate (tripwire <5% after 100 sends)
+  const coldSentN = coldSent.length;
+  const coldReplyN = coldReplied.length;
+  const d2Pct = coldSentN > 0 ? Math.round((coldReplyN / coldSentN) * 100) : 0;
+
+  // Dial 3: Reply -> meeting (tripwire <25% after 20 replies)
+  const d3Pct = coldReplyN > 0 ? Math.round((coldMeetings.length / coldReplyN) * 100) : 0;
+
+  // Dial 4: Proposal -> close (tripwire <10% after 15 proposals)
+  const allOffersPool = nonExistingPool.filter((c) => c.stage === 'Offer' || c.stage === 'Won' || Boolean(c.offerAt));
+  const allWinsPool = allOffersPool.filter((c) => c.stage === 'Won' || Boolean(c.wonAt));
+  const d4Pct = allOffersPool.length > 0 ? Math.round((allWinsPool.length / allOffersPool.length) * 100) : 0;
+
+  // Dial 5: Warm meetings/week (referral or walk-in/non-cold meetings in last 7d)
+  const warmMeetings7d = enrichedContacts.filter(
+    (c) => (c._origin === 'referral' || c._origin === 'inbound_website') && isWithinLastDays(c.meetingAt, 7, nowDate)
+  ).length;
+  const pastEndOfJan = nowDate.toISOString().slice(0, 10) >= '2027-01-31';
+
+  // Dial 6: SEO pitched at website handover (100% pitched, 40% accept)
+  const websiteProjects = projects.filter((p) => {
+    const label = `${p.name || ''} ${p.summary || ''}`.toLowerCase();
+    return p.billingType !== 'monthly_retainer' && !/(pos|fleet|dealer|lms)/i.test(label);
+  });
+  const seoEligible = websiteProjects.filter((p) => p.status === 'Old' || Boolean(p.seoPitchedAt) || Boolean(p.seoAccepted));
+  const seoPitchedCount = seoEligible.filter((p) => Boolean(p.seoPitchedAt) || Boolean(p.seoAccepted)).length;
+  const seoAcceptedCount = seoEligible.filter((p) => Boolean(p.seoAccepted)).length;
+  const seoPitchPct = seoEligible.length > 0 ? Math.round((seoPitchedCount / seoEligible.length) * 100) : null;
+  const seoAcceptPct = seoPitchedCount > 0 ? Math.round((seoAcceptedCount / seoPitchedCount) * 100) : null;
+
+  const sixDials = [
+    {
+      id: 'd1_proposal_sla',
+      num: 1,
+      label: 'Proposal sent ≤24h',
+      today: proposalReqLeads.length ? `${proposalsWithin24h}/${proposalReqLeads.length} (${d1Pct}%)` : '0 logged',
+      target: '≤24h, 100%',
+      sampleSize: proposalReqLeads.length,
+      tripwireActive: proposalsOverdue24h > 0,
+      tripwireNote: proposalsOverdue24h > 0
+        ? `${proposalsOverdue24h} proposal(s) exceeded 24h SLA (${proposalsOwed} still owed)`
+        : proposalsOwed > 0
+          ? `${proposalsOwed} requested — send within 24h`
+          : 'On track — zero overdue proposals',
+    },
+    {
+      id: 'd2_cold_reply',
+      num: 2,
+      label: 'Cold reply rate',
+      today: `${coldReplyN} of ${coldSentN} (${d2Pct}%)`,
+      target: `${EXECUTION_TARGETS.coldReplyTargetPct}%+`,
+      sampleSize: coldSentN,
+      tripwireActive: coldSentN >= EXECUTION_TARGETS.coldReplyTripwireSample && d2Pct < EXECUTION_TARGETS.coldReplyTripwirePct,
+      tripwireNote: coldSentN < EXECUTION_TARGETS.coldReplyTripwireSample
+        ? `Sample ${coldSentN}/${EXECUTION_TARGETS.coldReplyTripwireSample} before tripwire`
+        : d2Pct < EXECUTION_TARGETS.coldReplyTripwirePct
+          ? `Under ${EXECUTION_TARGETS.coldReplyTripwirePct}% at ${coldSentN} sends — change opener or offer`
+          : 'Healthy cold reply signal',
+    },
+    {
+      id: 'd3_reply_meeting',
+      num: 3,
+      label: 'Reply → meeting',
+      today: `${coldMeetings.length} of ${coldReplyN} (${d3Pct}%)`,
+      target: `${EXECUTION_TARGETS.replyToMeetingTargetPct}%+`,
+      sampleSize: coldReplyN,
+      tripwireActive: coldReplyN >= EXECUTION_TARGETS.replyToMeetingTripwireSample && d3Pct < EXECUTION_TARGETS.replyToMeetingTripwirePct,
+      tripwireNote: coldReplyN < EXECUTION_TARGETS.replyToMeetingTripwireSample
+        ? `Sample ${coldReplyN}/${EXECUTION_TARGETS.replyToMeetingTripwireSample} replies before tripwire`
+        : d3Pct < EXECUTION_TARGETS.replyToMeetingTripwirePct
+          ? `Under ${EXECUTION_TARGETS.replyToMeetingTripwirePct}% — sharpen call-to-action`
+          : 'Meeting bridge working',
+    },
+    {
+      id: 'd4_proposal_close',
+      num: 4,
+      label: 'Proposal → close',
+      today: `${allWinsPool.length} of ${allOffersPool.length} (${d4Pct}%)`,
+      target: `${EXECUTION_TARGETS.proposalToCloseTargetPct}%+`,
+      sampleSize: allOffersPool.length,
+      tripwireActive: allOffersPool.length >= EXECUTION_TARGETS.proposalToCloseTripwireSample && d4Pct < EXECUTION_TARGETS.proposalToCloseTripwirePct,
+      tripwireNote: allOffersPool.length < EXECUTION_TARGETS.proposalToCloseTripwireSample
+        ? `Sample ${allOffersPool.length}/${EXECUTION_TARGETS.proposalToCloseTripwireSample} proposals before tripwire`
+        : d4Pct < EXECUTION_TARGETS.proposalToCloseTripwirePct
+          ? `Under ${EXECUTION_TARGETS.proposalToCloseTripwirePct}% — review pilot price & proposal`
+          : 'Close rate on track',
+    },
+    {
+      id: 'd5_warm_meetings',
+      num: 5,
+      label: 'Warm meetings / week',
+      today: `${warmMeetings7d} (7d)`,
+      target: `${EXECUTION_TARGETS.warmMeetingsPerWeekTarget}/wk`,
+      sampleSize: warmMeetings7d,
+      tripwireActive: pastEndOfJan && warmMeetings7d < EXECUTION_TARGETS.warmMeetingsTripwire,
+      tripwireNote: warmMeetings7d >= 1
+        ? 'Warm channel active — keep asking for intros'
+        : 'Ask 2 existing clients for introductions this week',
+    },
+    {
+      id: 'd6_seo_pitch',
+      num: 6,
+      label: 'SEO pitched at handover',
+      today: seoEligible.length ? `${seoPitchedCount}/${seoEligible.length} (${seoPitchPct}%) · ${seoAcceptedCount} accepted${seoAcceptPct !== null ? ` (${seoAcceptPct}%)` : ''}` : '0 handovers',
+      target: '100% pitch · 40% accept',
+      sampleSize: seoEligible.length,
+      tripwireActive: seoEligible.length > 0 && seoPitchedCount < seoEligible.length,
+      tripwireNote: seoEligible.length > 0 && seoPitchedCount < seoEligible.length
+        ? `${seoEligible.length - seoPitchedCount} website handover(s) missing SEO retainer pitch`
+        : 'Toggle SEO Pitched / Accepted on website projects',
+    },
+  ];
+
+  const activeTripwires = sixDials.filter((d) => d.tripwireActive);
+  const optedOutCount = enrichedContacts.filter((c) => Boolean(c.optedOut)).length;
+
+  const dailyDumpLines = [
+    `# Greenway Daily Dump — ${nowDate.toISOString().slice(0, 10)}`,
+    `- **Cold sent (7d):** ${weeklyMessagesSent} (Pace target: ${EXECUTION_TARGETS.dailyColdMin}–${EXECUTION_TARGETS.dailyColdMax}/day Mon–Fri)`,
+    `- **Replies (7d):** ${weeklyReplies} | **Cold reply rate:** ${coldReplyN}/${coldSentN} (${d2Pct}%)`,
+    `- **Meetings booked (7d):** ${weeklyMeetings} (Warm: ${warmMeetings7d})`,
+    `- **Proposals:** ${weeklyOffers} sent (7d) | ${proposalsOwed} owed | ${proposalsOverdue24h} overdue >24h`,
+    `- **Wins (7d):** ${weeklyWins} | **MRR:** ${formatZar(mrrZar)} / ${formatZar(GROWTH_TARGETS.mrrMonthlyZar)}`,
+    `- **Collected (7d):** ${formatZar(collectedThisWeekZar)} | **Month once-off:** ${formatZar(collectedOnceOffThisMonthZar)} | **Overdue invoices:** ${formatZar(overdueZar)}`,
+    `- **WIP Builds:** ${wipStatus.activeBuilds}/${wipStatus.cap}${wipStatus.overCap ? ' (OVER CAP!)' : ''}`,
+    `- **Dealership Gate:** ${dealerGate.conversations}/${dealerGate.targetConvos} convos · ${dealerGate.paidOrSprint}/${dealerGate.targetPaid} paid`,
+    `- **Stuck >7d:** ${over7Stuck.length} | **DNC / Opted-out:** ${optedOutCount}`,
+    `- **Active Tripwires:** ${activeTripwires.length ? activeTripwires.map((t) => `#${t.num} ${t.label} (${t.tripwireNote})`).join('; ') : 'None'}`,
+  ];
+  const dailyDumpText = dailyDumpLines.join('\n');
+
+  if (wipStatus.overCap) {
+    adviceItems.unshift({
+      id: 'adv_wip_cap',
+      priority: 'amber',
+      title: `WIP limit exceeded (${wipStatus.activeBuilds}/${wipStatus.cap} active builds)`,
+      detail: 'Execution Plan caps active client builds at 3 to protect delivery quality. Finish or archive a project before taking on bespoke scope.',
+      actionLabel: 'Review Projects →',
+      route: 'clients',
+    });
+  }
+  if (proposalsOverdue24h > 0) {
+    adviceItems.unshift({
+      id: 'adv_dial1',
+      priority: 'amber',
+      title: `Dial 1 Tripwire: ${proposalsOverdue24h} proposal(s) > 24h`,
+      detail: 'Sending quotes within 24 hours of request is the highest-converting quick win in the Execution Plan.',
+      actionLabel: 'Open Quotes →',
+      route: 'finance',
+    });
+  }
+
   return {
     stageCounts,
     uncontactedCount,
@@ -1390,5 +1812,12 @@ export function computeAnalytics(state, nowDate = new Date()) {
       byChannel: [...revByChannelMap.values()].sort((a, b) => b.collectedZar - a.collectedZar),
     },
     forecast,
+    // V6 Execution Plan Telemetry
+    sixDials,
+    activeTripwires,
+    dealerGate,
+    wipStatus,
+    optedOutCount,
+    dailyDumpText,
   };
 }

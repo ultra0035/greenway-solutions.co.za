@@ -9,7 +9,23 @@
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_PLATFORMS = new Set(['Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual']);
 const VALID_LEAD_ORIGINS = new Set(['cold_outreach', 'inbound_website', 'referral', 'existing_client']);
+const VALID_TIERS = new Set(['', 'A', 'B', 'C', 'X']);
 const VALID_HEAT = new Set(['Hot', 'Warm', 'Cold']);
+
+export const V6_MIGRATION_SQL = `-- Greenway V6 Execution Plan Upgrade (Safe Idempotent Migration)
+alter table public.contacts add column if not exists tier text not null default '';
+alter table public.contacts add column if not exists digital_gap_score integer not null default 0;
+alter table public.contacts add column if not exists dealer_buy_score integer;
+alter table public.contacts add column if not exists niche_group text not null default '';
+alter table public.contacts add column if not exists door text not null default '';
+alter table public.contacts add column if not exists hook text not null default '';
+alter table public.contacts add column if not exists stock_count integer;
+alter table public.contacts add column if not exists proposal_requested_at timestamptz;
+alter table public.contacts add column if not exists opted_out boolean not null default false;
+alter table public.contacts drop constraint if exists contacts_tier_check;
+alter table public.contacts add constraint contacts_tier_check check (tier in ('', 'A', 'B', 'C', 'X'));
+alter table public.projects add column if not exists seo_pitched_at timestamptz;
+alter table public.projects add column if not exists seo_accepted boolean not null default false;`;
 const VALID_STAGES = new Set([
   'Uncontacted',
   '1st Outreach',
@@ -289,6 +305,15 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
       wonAt: c.won_at || sc.wonAt || null,
       lostAt: c.lost_at || sc.lostAt || null,
       lostReason: c.lost_reason || sc.lostReason || '',
+      tier: c.tier || sc.tier || '',
+      digitalGapScore: Number(c.digital_gap_score ?? sc.digitalGapScore) || 0,
+      dealerBuyScore: c.dealer_buy_score !== null && c.dealer_buy_score !== undefined ? Number(c.dealer_buy_score) : (sc.dealerBuyScore ?? null),
+      nicheGroup: c.niche_group || sc.nicheGroup || '',
+      door: c.door || sc.door || '',
+      hook: c.hook || sc.hook || '',
+      stockCount: c.stock_count !== null && c.stock_count !== undefined ? Number(c.stock_count) : (sc.stockCount ?? null),
+      proposalRequestedAt: c.proposal_requested_at || sc.proposalRequestedAt || null,
+      optedOut: Boolean(c.opted_out ?? sc.optedOut),
       notes: c.notes || '',
     };
   });
@@ -405,6 +430,8 @@ export function reconstructStateFromTables(tables = {}, fallbackSnapshot = null)
     lastInvoicedMonth: p.last_invoiced_month || undefined,
     portalEnabled: p.portal_enabled !== false,
     portalMessage: p.portal_message || '',
+    seoPitchedAt: p.seo_pitched_at || (fallbackSnapshot?.projects || []).find((sp) => toStableUuid(sp.id, 'project') === p.id)?.seoPitchedAt || null,
+    seoAccepted: Boolean(p.seo_accepted ?? (fallbackSnapshot?.projects || []).find((sp) => toStableUuid(sp.id, 'project') === p.id)?.seoAccepted),
     paymentStages: stagesByProj.get(p.id) || [],
     tasks: tasksByProj.get(p.id) || [],
     timeEntries: timeByProj.get(p.id) || [],
@@ -654,6 +681,19 @@ export function buildNormalizedSupabasePayloads(state) {
       won_at: cleanTimestamp(c.wonAt, null),
       lost_at: cleanTimestamp(c.lostAt, null),
       lost_reason: String(c.lostReason || ''),
+      tier: VALID_TIERS.has(String(c.tier || '').toUpperCase()) ? String(c.tier || '').toUpperCase() : '',
+      digital_gap_score: Math.max(0, Math.min(10, Math.round(Number(c.digitalGapScore) || 0))),
+      dealer_buy_score: c.dealerBuyScore !== null && c.dealerBuyScore !== undefined && c.dealerBuyScore !== ''
+        ? Math.max(0, Math.min(10, Math.round(Number(c.dealerBuyScore))))
+        : null,
+      niche_group: String(c.nicheGroup || ''),
+      door: String(c.door || ''),
+      hook: String(c.hook || ''),
+      stock_count: c.stockCount !== null && c.stockCount !== undefined && c.stockCount !== ''
+        ? Math.max(0, Math.round(Number(c.stockCount)))
+        : null,
+      proposal_requested_at: cleanTimestamp(c.proposalRequestedAt, null),
+      opted_out: Boolean(c.optedOut),
       notes: String(c.notes || ''),
     };
   });
@@ -733,6 +773,8 @@ export function buildNormalizedSupabasePayloads(state) {
       last_invoiced_month: p.lastInvoicedMonth ? String(p.lastInvoicedMonth) : null,
       portal_enabled: p.portalEnabled !== false,
       portal_message: String(p.portalMessage || ''),
+      seo_pitched_at: cleanTimestamp(p.seoPitchedAt, null),
+      seo_accepted: Boolean(p.seoAccepted),
     });
 
     (p.paymentStages || []).forEach((st, idx) => {
@@ -997,51 +1039,78 @@ export async function saveWorkspaceToSupabase(url, anonKey, state) {
         continue;
       }
       let r = await upsertTable(base, anonKey, table, rows);
-      // Graceful fallback 1: Strip V5 funnel columns if SQL migration hasn't run yet (keeps V4 columns & sync 100% green!)
-      if (!r.ok && table === 'contacts' && /PGRST204|column|contacts_lead_origin_check|violates check constraint/i.test(r.error || '')) {
-        const v4Rows = rows.map(
+      // Graceful fallback for projects V6 columns
+      if (!r.ok && table === 'projects' && /PGRST204|column/i.test(r.error || '')) {
+        const legacyProjRows = rows.map(({ seo_pitched_at, seo_accepted, ...rest }) => rest);
+        r = await upsertTable(base, anonKey, table, legacyProjRows);
+        if (r.ok) {
+          warnings.push('Projects synced — run the short V6 Execution SQL update in Supabase & Settings to store SEO handover toggles in Table Editor.');
+        }
+      }
+      // Graceful fallback chain for contacts: V6 -> V5 -> V4 -> V3
+      if (!r.ok && table === 'contacts' && /PGRST204|column|contacts_tier_check|contacts_lead_origin_check|violates check constraint/i.test(r.error || '')) {
+        const v5Rows = rows.map(
           ({
-            lead_origin,
-            batch_id,
-            batch_date,
-            offer_variant,
-            first_contacted_at,
-            first_reply_at,
-            meeting_at,
-            offer_at,
-            won_at,
-            lost_at,
-            lost_reason,
+            tier,
+            digital_gap_score,
+            dealer_buy_score,
+            niche_group,
+            door,
+            hook,
+            stock_count,
+            proposal_requested_at,
+            opted_out,
             ...rest
           }) => rest
         );
-        r = await upsertTable(base, anonKey, table, v4Rows);
+        r = await upsertTable(base, anonKey, table, v5Rows);
         if (r.ok) {
-          warnings.push('Contacts synced — run the short V5 Funnel SQL update in Supabase & Settings to also view lead_origin, batch_id, offer_variant & funnel timestamps inside Supabase Table Editor.');
-        } else if (/PGRST204|column|contacts_stage_check|contacts_platform_check|violates check constraint/i.test(r.error || '')) {
-          // Graceful fallback 2: Legacy V3 schema
-          const legacyRows = v4Rows.map(
+          warnings.push('Contacts synced — run the short V6 Execution SQL update in Supabase & Settings to also view Tier, Scores, Stock Count, Proposal SLA & Opt-Out in Table Editor.');
+        } else if (/PGRST204|column|contacts_lead_origin_check|violates check constraint/i.test(r.error || '')) {
+          const v4Rows = v5Rows.map(
             ({
-              secondary_phone,
-              tiktok_handle,
-              facebook_handle,
-              location,
-              rating,
-              review_count,
-              business_hours,
-              google_maps_url,
-              review_snippet,
-              stage_changed_at,
+              lead_origin,
+              batch_id,
+              batch_date,
+              offer_variant,
+              first_contacted_at,
+              first_reply_at,
+              meeting_at,
+              offer_at,
+              won_at,
+              lost_at,
+              lost_reason,
               ...rest
-            }) => ({
-              ...rest,
-              platform: rest.platform === 'Google Maps' || rest.platform === 'Website' ? 'Manual' : rest.platform,
-              stage: rest.stage === 'Uncontacted' ? '1st Outreach' : rest.stage === 'Replied' ? 'Interested' : rest.stage,
-            })
+            }) => rest
           );
-          r = await upsertTable(base, anonKey, table, legacyRows);
+          r = await upsertTable(base, anonKey, table, v4Rows);
           if (r.ok) {
-            warnings.push('Contacts synced — run the SQL update in Supabase & Settings to enable all V4/V5 columns in Table Editor.');
+            warnings.push('Contacts synced — run the short V6/V5 SQL update in Supabase & Settings to unlock all funnel & execution columns inside Table Editor.');
+          } else if (/PGRST204|column|contacts_stage_check|contacts_platform_check|violates check constraint/i.test(r.error || '')) {
+            // Legacy V3 schema
+            const legacyRows = v4Rows.map(
+              ({
+                secondary_phone,
+                tiktok_handle,
+                facebook_handle,
+                location,
+                rating,
+                review_count,
+                business_hours,
+                google_maps_url,
+                review_snippet,
+                stage_changed_at,
+                ...rest
+              }) => ({
+                ...rest,
+                platform: rest.platform === 'Google Maps' || rest.platform === 'Website' ? 'Manual' : rest.platform,
+                stage: rest.stage === 'Uncontacted' ? '1st Outreach' : rest.stage === 'Replied' ? 'Interested' : rest.stage,
+              })
+            );
+            r = await upsertTable(base, anonKey, table, legacyRows);
+            if (r.ok) {
+              warnings.push('Contacts synced — run the SQL update in Supabase & Settings to enable all V4/V5/V6 columns in Table Editor.');
+            }
           }
         }
       }

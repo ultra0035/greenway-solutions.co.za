@@ -9,6 +9,8 @@ import {
   LEAD_ORIGINS,
   OFFER_VARIANTS,
   LOST_REASONS,
+  LEAD_TIERS,
+  tierBadgeClass,
   inferLeadOrigin,
   recommendOfferVariant,
   applyStageTimestamps,
@@ -22,6 +24,7 @@ import { store, showToast, openModal } from '../store.js';
 let searchQ = '';
 let platformFilter = 'All';
 let stageFilter = 'All';
+let tierFilter = 'All';
 
 function deleteContactById(id) {
   const c = store.state.contacts.find((x) => x.id === id);
@@ -46,6 +49,11 @@ export function renderContacts() {
   const filtered = all.filter((c) => {
     if (platformFilter !== 'All' && c.platform !== platformFilter) return false;
     if (stageFilter !== 'All' && c.stage !== stageFilter) return false;
+    if (tierFilter === 'DNC') {
+      if (!c.optedOut) return false;
+    } else if (tierFilter !== 'All') {
+      if (String(c.tier || '').toUpperCase() !== tierFilter) return false;
+    }
     if (nicheFilter !== 'All') {
       const ind = String(c.industry || 'General').trim();
       const norm = ind ? ind.charAt(0).toUpperCase() + ind.slice(1) : 'General';
@@ -53,7 +61,7 @@ export function renderContacts() {
     }
     if (searchQ.trim()) {
       const q = searchQ.toLowerCase();
-      const hay = `${c.name} ${c.company} ${c.industry} ${c.location || ''} ${c.phone} ${c.secondaryPhone || ''} ${c.email} ${c.handle || ''} ${c.tiktokHandle || ''} ${c.facebookHandle || ''} ${c.extractedInfo || ''} ${c.reviewSnippet || ''}`.toLowerCase();
+      const hay = `${c.name} ${c.company} ${c.industry} ${c.location || ''} ${c.phone} ${c.secondaryPhone || ''} ${c.email} ${c.handle || ''} ${c.tiktokHandle || ''} ${c.facebookHandle || ''} ${c.extractedInfo || ''} ${c.reviewSnippet || ''} ${c.door || ''} ${c.hook || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -63,12 +71,13 @@ export function renderContacts() {
   const socialCount = all.filter((c) => c.platform === 'TikTok' || c.platform === 'Facebook').length;
   const noWebCount = all.filter((c) => !c.website || !c.website.trim()).length;
   const hotCount = all.filter((c) => c.heatScore === 'Hot').length;
+  const dncCount = all.filter((c) => Boolean(c.optedOut)).length;
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Contacts CRM</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved lead(s) across ${niches.length} niche(s) · Click <strong>Edit</strong> to update numbers, email, socials, location, or review details.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">${all.length} saved lead(s) across ${niches.length} niche(s) · Click <strong>Edit</strong> for numbers, Stock Count, Proposal SLA &amp; POPIA Opt-Out.</p>
       </div>
       <div class="flex gap-2 flex-wrap">
         <button class="btn" id="contacts-export-csv" ${all.length ? '' : 'disabled'}>${icon('download')} Export CSV</button>
@@ -81,7 +90,7 @@ export function renderContacts() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Total Contacts</span><span class="badge badge-brand">${hotCount} Hot</span></div>
         <div class="kpi-value">${all.length}</div>
-        <div class="kpi-meta">${stats.uncontactedCount} Uncontacted · ${filtered.length} shown</div>
+        <div class="kpi-meta">${stats.uncontactedCount} Uncontacted · ${dncCount} DNC opt-out</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>Lead Sources</span><span class="badge badge-sky">${niches.length} Niches</span></div>
@@ -102,12 +111,17 @@ export function renderContacts() {
 
     <div class="card card-tight mb-4">
       <div class="flex items-center gap-3 flex-wrap">
-        <input class="input" id="contacts-search" placeholder="Search company, niche, location, phone, email..." value="${esc(searchQ)}" style="max-width:300px" />
-        <select class="select" id="contacts-niche" style="width:170px">
+        <input class="input" id="contacts-search" placeholder="Search company, niche, location, phone, email..." value="${esc(searchQ)}" style="max-width:260px" />
+        <select class="select" id="contacts-tier" style="width:140px">
+          <option value="All" ${tierFilter === 'All' ? 'selected' : ''}>All Tiers / DNC</option>
+          ${LEAD_TIERS.map((t) => `<option value="${t}" ${tierFilter === t ? 'selected' : ''}>Tier ${t}</option>`).join('')}
+          <option value="DNC" ${tierFilter === 'DNC' ? 'selected' : ''}>DNC / Opt-Out (${dncCount})</option>
+        </select>
+        <select class="select" id="contacts-niche" style="width:165px">
           <option value="All" ${nicheFilter === 'All' ? 'selected' : ''}>All Niches (${niches.length})</option>
           ${stats.nicheStats.map((n) => `<option value="${esc(n.niche)}" ${nicheFilter.toLowerCase() === n.niche.toLowerCase() ? 'selected' : ''}>${esc(n.niche)} (${n.total})</option>`).join('')}
         </select>
-        <select class="select" id="contacts-platform" style="width:155px">
+        <select class="select" id="contacts-platform" style="width:145px">
           <option value="All" ${platformFilter === 'All' ? 'selected' : ''}>All Sources</option>
           <option value="Website" ${platformFilter === 'Website' ? 'selected' : ''}>Website</option>
           <option value="Google Maps" ${platformFilter === 'Google Maps' ? 'selected' : ''}>Google Maps</option>
@@ -115,11 +129,11 @@ export function renderContacts() {
           <option value="Facebook" ${platformFilter === 'Facebook' ? 'selected' : ''}>Facebook</option>
           <option value="Manual" ${platformFilter === 'Manual' ? 'selected' : ''}>Manual</option>
         </select>
-        <select class="select" id="contacts-stage" style="width:185px">
+        <select class="select" id="contacts-stage" style="width:170px">
           <option value="All" ${stageFilter === 'All' ? 'selected' : ''}>All Pipeline Stages</option>
           ${PIPELINE_STAGES.map((st) => `<option value="${esc(st)}" ${stageFilter === st ? 'selected' : ''}>${esc(st)}</option>`).join('')}
         </select>
-        ${(nicheFilter !== 'All' || platformFilter !== 'All' || stageFilter !== 'All' || searchQ.trim()) ? `
+        ${(nicheFilter !== 'All' || platformFilter !== 'All' || stageFilter !== 'All' || tierFilter !== 'All' || searchQ.trim()) ? `
           <button class="btn btn-xs" id="contacts-reset-filters">Reset Filters</button>
         ` : ''}
         <span class="text-xs text-muted" style="margin-left:auto">Showing <strong>${filtered.length}</strong> of ${all.length}</span>
@@ -131,13 +145,13 @@ export function renderContacts() {
         <table class="data-table">
           <thead>
             <tr>
-              <th>Company & Niche</th>
-              <th>Location & Rating</th>
-              <th>Source & Signals</th>
-              <th>Phone(s) & Email</th>
+              <th>Company &amp; Tier</th>
+              <th>Location &amp; Rating</th>
+              <th>Source &amp; Signals</th>
+              <th>Phone(s) &amp; Email</th>
               <th>Website</th>
               <th>Pipeline Stage</th>
-              <th>Follow-Up Advice</th>
+              <th>SLA / Follow-Up</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -145,27 +159,33 @@ export function renderContacts() {
             ${filtered.map((c) => {
               const due = getLeadDueStatus(c);
               const flags = Array.isArray(c.opportunityFlags) ? c.opportunityFlags : [];
-              const statusHtml = due.isDue
-                ? `<span class="badge badge-amber" title="${esc(due.adviceText)}">⏰ ${due.daysInStage}d · ${esc(due.nextStage)}</span>`
-                : c.stage === 'Uncontacted'
-                  ? `<span class="badge badge-sky">Ready for 1st</span>`
-                  : c.stage === 'Replied'
-                    ? `<span class="badge badge-brand">Replied</span>`
-                    : due.daysInStage !== null
-                      ? `<span class="badge">${due.daysInStage}d in stage</span>`
-                      : `<span class="text-xs text-muted">${esc(c.saveDate || '—')}</span>`;
+              const proposalOwed = Boolean(c.proposalRequestedAt && !c.offerAt);
+              const statusHtml = c.optedOut
+                ? `<span class="badge badge-red">POPIA DNC</span>`
+                : proposalOwed
+                  ? `<span class="badge badge-amber">⚡ Proposal Owed</span>`
+                  : due.isDue
+                    ? `<span class="badge badge-amber" title="${esc(due.adviceText)}">⏰ ${due.daysInStage}d · ${esc(due.nextStage)}</span>`
+                    : c.stage === 'Uncontacted'
+                      ? `<span class="badge badge-sky">Ready for 1st</span>`
+                      : c.stage === 'Replied'
+                        ? `<span class="badge badge-brand">Replied</span>`
+                        : due.daysInStage !== null
+                          ? `<span class="badge">${due.daysInStage}d in stage</span>`
+                          : `<span class="text-xs text-muted">${esc(c.saveDate || '—')}</span>`;
               const tt = c.tiktokHandle || (c.platform === 'TikTok' ? c.handle : '');
               const fb = c.facebookHandle || (c.platform === 'Facebook' ? c.handle : '');
               const runningAds = flags.includes('Running Google Ads');
               const diySite = flags.includes('DIY / Free Site');
+              const tier = String(c.tier || '').toUpperCase();
               return `
-                <tr>
+                <tr style="${c.optedOut ? 'opacity:0.62' : ''}">
                   <td>
-                    <div class="flex items-center gap-2">
+                    <div class="flex items-center gap-2 flex-wrap">
                       <span class="font-semibold" style="cursor:pointer" data-edit-contact="${esc(c.id)}">${esc(c.company)}</span>
-                      <span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(c.heatScore || 'Warm')}</span>
+                      ${tier ? `<span class="badge ${tierBadgeClass(tier)} mono">Tier ${esc(tier)}</span>` : `<span class="badge ${c.heatScore === 'Hot' ? 'badge-brand' : c.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(c.heatScore || 'Warm')}</span>`}
                     </div>
-                    <div class="text-xs text-muted">${c.name ? `${esc(c.name)} · ` : ''}<span class="font-semibold">${esc(c.industry || 'General')}</span></div>
+                    <div class="text-xs text-muted">${c.name ? `${esc(c.name)} · ` : ''}<span class="font-semibold">${esc(c.industry || 'General')}</span>${c.stockCount ? ` · <span class="mono">${c.stockCount} stock</span>` : ''}${(c.digitalGapScore || 0) > 0 ? ` · <span class="mono">Gap ${c.digitalGapScore}/10</span>` : ''}</div>
                   </td>
                   <td>
                     <div class="text-xs truncate" style="max-width:190px" title="${esc(c.location || '')}">${esc(c.location || '—')}</div>
@@ -181,7 +201,7 @@ export function renderContacts() {
                       ${tt ? `<span class="mono text-xs" style="color:var(--sky)">${esc(tt)}</span>` : ''}
                       ${fb ? `<span class="mono text-xs text-muted">${esc(fb)}</span>` : ''}
                     </div>
-                    ${c.businessHours ? `<div class="text-xs text-muted truncate mt-2" style="max-width:180px">${esc(c.businessHours)}</div>` : ''}
+                    ${c.door ? `<div class="text-xs text-muted truncate mt-1" style="max-width:190px">${esc(c.door)}</div>` : c.businessHours ? `<div class="text-xs text-muted truncate mt-2" style="max-width:180px">${esc(c.businessHours)}</div>` : ''}
                   </td>
                   <td>
                     <div class="mono text-xs">${esc(c.phone || '—')}</div>
@@ -203,7 +223,7 @@ export function renderContacts() {
                   <td>
                     <div class="flex gap-2">
                       <button class="btn btn-xs" data-edit-contact="${esc(c.id)}">Edit</button>
-                      <button class="btn btn-xs btn-primary" data-contact-inbox="${esc(c.id)}">Outreach</button>
+                      <button class="btn btn-xs btn-primary" data-contact-inbox="${esc(c.id)}" ${c.optedOut ? 'disabled title="Opted out (POPIA DNC)"' : ''}>Outreach</button>
                       <button class="btn btn-xs btn-danger" data-del-contact="${esc(c.id)}" title="Delete Contact">Delete</button>
                     </div>
                   </td>
@@ -312,6 +332,18 @@ export function openContactModal(existing = null) {
         </div>
 
         <div class="field"><label>Offer Value (ZAR · Offer Stage+)</label><input class="input mono" type="number" name="dealValueZar" value="${Number(c.dealValueZar) || 0}" /></div>
+        <div class="field"><label>Dealer Stock Count (Optional)</label><input class="input mono" type="number" min="0" name="stockCount" value="${c.stockCount ?? ''}" placeholder="e.g. 28 (AutoTrader / Cars.co.za)" /></div>
+
+        <div class="field"><label>Proposal Requested Date (Dial 1 ≤24h SLA)</label><input class="input mono" type="date" name="proposalRequestedAt" value="${c.proposalRequestedAt ? String(c.proposalRequestedAt).slice(0, 10) : ''}" /></div>
+        <div class="field">
+          <label>POPIA Status (Do-Not-Contact)</label>
+          <label class="flex items-center gap-2 text-sm" style="margin-top:8px;cursor:pointer;font-weight:600;color:${c.optedOut ? 'var(--red)' : 'inherit'}">
+            <input type="checkbox" name="optedOut" ${c.optedOut ? 'checked' : ''} />
+            <span>Opted Out / Do Not Contact (hides from Outreach)</span>
+          </label>
+        </div>
+
+        <div class="field"><label>Entry Door / Offer Angle</label><input class="input" name="door" value="${esc(c.door || '')}" placeholder="Auto-scored on save" /></div>
         <div class="field"><label>Social Followers / Likes</label>
           <div class="flex gap-2">
             <input class="input mono" type="number" name="followers" value="${Number(c.followers) || 0}" placeholder="Followers" />
@@ -319,6 +351,7 @@ export function openContactModal(existing = null) {
           </div>
         </div>
 
+        <div class="field span-2"><label>Opening Hook (1st Outreach Opener)</label><input class="input" name="hook" value="${esc(c.hook || '')}" placeholder="Auto-generated personalized 1st message hook" /></div>
         <div class="field span-2"><label>Customer Review Quote (Used for Personalized Outreach Hooks)</label><input class="input" name="reviewSnippet" value="${esc(c.reviewSnippet || '')}" placeholder="e.g. Fast response, honest pricing and very professional!" /></div>
         <div class="field span-2"><label>Important Lead Info / Notes</label><textarea class="textarea" name="extractedInfo" placeholder="Key observations, website gaps, follow-up notes...">${esc(c.extractedInfo || c.notes || '')}</textarea></div>
       </form>
@@ -348,6 +381,11 @@ export function openContactModal(existing = null) {
         const offerVariant = String(fd.get('offerVariant') || '').trim();
         const batchId = String(fd.get('batchId') || '').trim();
         const lostReason = String(fd.get('lostReason') || '').trim();
+        const stockRaw = String(fd.get('stockCount') || '').trim();
+        const propReqDate = String(fd.get('proposalRequestedAt') || '').trim();
+        const optedOut = form.querySelector('[name="optedOut"]')?.checked === true;
+        const manualDoor = String(fd.get('door') || '').trim();
+        const manualHook = String(fd.get('hook') || '').trim();
         const nowIso = new Date().toISOString();
 
         const fields = {
@@ -378,6 +416,11 @@ export function openContactModal(existing = null) {
           batchId,
           batchDate: batchId ? (c.batchDate || todayIso()) : (c.batchDate || null),
           lostReason,
+          stockCount: stockRaw !== '' ? Math.max(0, Math.round(Number(stockRaw))) : null,
+          proposalRequestedAt: propReqDate
+            ? (c.proposalRequestedAt && String(c.proposalRequestedAt).startsWith(propReqDate) ? c.proposalRequestedAt : `${propReqDate}T09:00:00.000Z`)
+            : null,
+          optedOut,
           dealValueZar: Math.max(0, Number(fd.get('dealValueZar')) || 0),
         };
 
@@ -386,7 +429,12 @@ export function openContactModal(existing = null) {
           const scored = scoreLead(updatedBase);
           store.update((s) => ({
             ...s,
-            contacts: s.contacts.map((x) => (x.id === c.id ? { ...updatedBase, ...scored } : x)),
+            contacts: s.contacts.map((x) => (x.id === c.id ? {
+              ...updatedBase,
+              ...scored,
+              door: manualDoor || scored.door,
+              hook: manualHook || scored.hook,
+            } : x)),
           }));
           close();
           showToast(`Updated ${fields.company}`);
@@ -404,7 +452,15 @@ export function openContactModal(existing = null) {
           );
           if (!draft.offerVariant) draft.offerVariant = recommendOfferVariant(draft);
           const scored = scoreLead(draft);
-          store.update((s) => ({ ...s, contacts: [{ ...draft, ...scored }, ...s.contacts] }));
+          store.update((s) => ({
+            ...s,
+            contacts: [{
+              ...draft,
+              ...scored,
+              door: manualDoor || scored.door,
+              hook: manualHook || scored.hook,
+            }, ...s.contacts],
+          }));
           close();
           showToast(`Saved ${draft.company} to Contacts (${draft.stage})`);
         }
@@ -426,6 +482,10 @@ export function bindContacts(root) {
       el.setSelectionRange(el.value.length, el.value.length);
     }
   });
+  root.querySelector('#contacts-tier')?.addEventListener('change', (e) => {
+    tierFilter = e.target.value;
+    store.emit();
+  });
   root.querySelector('#contacts-niche')?.addEventListener('change', (e) => {
     store.setUi({ contactsNicheFilter: e.target.value });
   });
@@ -441,6 +501,7 @@ export function bindContacts(root) {
     searchQ = '';
     platformFilter = 'All';
     stageFilter = 'All';
+    tierFilter = 'All';
     store.setUi({ contactsNicheFilter: 'All' });
   });
   root.querySelector('#contacts-add-btn')?.addEventListener('click', () => openContactModal(null));

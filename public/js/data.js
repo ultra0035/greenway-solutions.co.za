@@ -33,6 +33,62 @@ export const GROWTH_TARGETS = {
   minSampleSize: 30,
 };
 
+export const EXECUTION_TARGETS = {
+  wipCap: 3,
+  dailyColdMin: 15,
+  dailyColdMax: 20,
+  waveLaunchDate: '2027-01-04',
+  dealerGateConvos: 10,
+  dealerGatePaid: 3,
+  coldMix: { websites: 55, dealers: 25, fleet: 20 },
+  proposalSlaHours: 24,
+  coldReplyTargetPct: 10,
+  coldReplyTripwirePct: 5,
+  coldReplyTripwireSample: 100,
+  replyToMeetingTargetPct: 45,
+  replyToMeetingTripwirePct: 25,
+  replyToMeetingTripwireSample: 20,
+  proposalToCloseTargetPct: 22,
+  proposalToCloseTripwirePct: 10,
+  proposalToCloseTripwireSample: 15,
+  warmMeetingsPerWeekTarget: 1.5,
+  warmMeetingsTripwire: 0.5,
+  seoPitchTargetPct: 100,
+  seoAcceptTargetPct: 40,
+};
+
+export const LEAD_TIERS = ['A', 'B', 'C', 'X'];
+
+export function tierBadgeClass(tier) {
+  switch (String(tier || '').toUpperCase()) {
+    case 'A':
+      return 'badge-brand';
+    case 'B':
+      return 'badge-sky';
+    case 'C':
+      return 'badge-amber';
+    case 'X':
+      return 'badge-red';
+    default:
+      return '';
+  }
+}
+
+export function tierSortRank(tier) {
+  switch (String(tier || '').toUpperCase()) {
+    case 'A':
+      return 0;
+    case 'B':
+      return 1;
+    case 'C':
+      return 2;
+    case 'X':
+      return 3;
+    default:
+      return 4;
+  }
+}
+
 export const LEAD_ORIGINS = [
   { id: 'cold_outreach', label: 'Cold Outreach' },
   { id: 'inbound_website', label: 'Inbound Website' },

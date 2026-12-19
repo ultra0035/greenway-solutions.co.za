@@ -92,6 +92,15 @@ create table if not exists public.contacts (
   won_at timestamptz,
   lost_at timestamptz,
   lost_reason text not null default '',
+  tier text not null default '' check (tier in ('', 'A', 'B', 'C', 'X')),
+  digital_gap_score integer not null default 0,
+  dealer_buy_score integer,
+  niche_group text not null default '',
+  door text not null default '',
+  hook text not null default '',
+  stock_count integer,
+  proposal_requested_at timestamptz,
+  opted_out boolean not null default false,
   notes text not null default '',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -119,6 +128,16 @@ alter table public.contacts add column if not exists offer_at timestamptz;
 alter table public.contacts add column if not exists won_at timestamptz;
 alter table public.contacts add column if not exists lost_at timestamptz;
 alter table public.contacts add column if not exists lost_reason text not null default '';
+-- V6 Execution Plan columns
+alter table public.contacts add column if not exists tier text not null default '';
+alter table public.contacts add column if not exists digital_gap_score integer not null default 0;
+alter table public.contacts add column if not exists dealer_buy_score integer;
+alter table public.contacts add column if not exists niche_group text not null default '';
+alter table public.contacts add column if not exists door text not null default '';
+alter table public.contacts add column if not exists hook text not null default '';
+alter table public.contacts add column if not exists stock_count integer;
+alter table public.contacts add column if not exists proposal_requested_at timestamptz;
+alter table public.contacts add column if not exists opted_out boolean not null default false;
 alter table public.contacts drop constraint if exists contacts_platform_check;
 alter table public.contacts add constraint contacts_platform_check check (platform in ('Website', 'Google Maps', 'TikTok', 'Facebook', 'Manual'));
 alter table public.contacts drop constraint if exists contacts_stage_check;
@@ -128,6 +147,8 @@ alter table public.contacts add constraint contacts_stage_check check (stage in 
 ));
 alter table public.contacts drop constraint if exists contacts_lead_origin_check;
 alter table public.contacts add constraint contacts_lead_origin_check check (lead_origin in ('cold_outreach', 'inbound_website', 'referral', 'existing_client'));
+alter table public.contacts drop constraint if exists contacts_tier_check;
+alter table public.contacts add constraint contacts_tier_check check (tier in ('', 'A', 'B', 'C', 'X'));
 
 create index if not exists idx_contacts_stage on public.contacts(stage);
 create index if not exists idx_contacts_save_date on public.contacts(save_date desc);
@@ -205,9 +226,14 @@ create table if not exists public.projects (
   -- Client-Facing Status Portal
   portal_enabled boolean not null default true,
   portal_message text not null default '',
+  seo_pitched_at timestamptz,
+  seo_accepted boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.projects add column if not exists seo_pitched_at timestamptz;
+alter table public.projects add column if not exists seo_accepted boolean not null default false;
 
 create index if not exists idx_projects_client on public.projects(client_id);
 create index if not exists idx_projects_status on public.projects(status);

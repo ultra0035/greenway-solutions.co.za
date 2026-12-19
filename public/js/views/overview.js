@@ -3,7 +3,7 @@
 import { esc, formatZar, formatDate, formatTimeShort, stageBadgeClass } from '../data.js';
 import { computeAnalytics } from '../engine.js';
 import { icon } from '../icons.js';
-import { store, showToast } from '../store.js';
+import { store, copyText, showToast } from '../store.js';
 
 export function renderOverview() {
   const { state } = store;
@@ -13,19 +13,33 @@ export function renderOverview() {
     .sort((a, b) => `${a.date} ${a.time}`.localeCompare(`${b.date} ${b.time}`))
     .slice(0, 4);
   const currentProjects = (state.projects || []).filter((p) => p.status === 'Current');
+  const wip = stats.wipStatus || { activeBuilds: 0, cap: 3, atCap: false, overCap: false };
+  const dg = stats.dealerGate || { conversations: 0, paidOrSprint: 0, targetConvos: 10, targetPaid: 3, unlocked: false };
+  const tripwires = stats.activeTripwires || [];
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Founder Command Center</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Bringing ideas to life. Manual 11-stage outreach tracking, 4-day follow-up advice & niche insights.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Greenway Solutions — Execution Plan active (55% Websites · 25% Dealers · 20% Fleet · 15–20/day Mon–Fri).</p>
       </div>
       <div class="flex flex-wrap gap-2">
+        <button class="btn" id="ov-copy-daily-dump">${icon('copy', 13)} Copy Daily Dump</button>
         <button class="btn btn-primary" data-go="lead-sorter">${icon('sparkles')} Import Maps CSV</button>
         <button class="btn" data-go="inbox">${icon('inbox')} Outreach Desk ${stats.dueTotalCount ? `<span class="badge badge-amber">${stats.dueTotalCount} due 4d+</span>` : ''}</button>
         <button class="btn" data-go="pipeline">${icon('kanban')} 11-Stage Pipeline</button>
-        <button class="btn" data-go="finance" data-tab="maker">${icon('receipt')} New Invoice</button>
       </div>
+    </div>
+
+    <!-- Compact Execution Plan Pulse Strip -->
+    <div class="card card-tight mb-4" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div class="flex items-center gap-2 flex-wrap">
+        <span class="badge ${wip.overCap ? 'badge-red' : wip.atCap ? 'badge-amber' : 'badge-brand'} mono">WIP ${wip.activeBuilds}/${wip.cap} Builds</span>
+        <span class="badge ${dg.unlocked ? 'badge-brand' : 'badge-sky'} mono">Dealer Gate: ${dg.conversations}/${dg.targetConvos} convos · ${dg.paidOrSprint}/${dg.targetPaid} paid</span>
+        <span class="badge ${tripwires.length ? 'badge-red' : 'badge-brand'}">${tripwires.length ? `⚠ ${tripwires.length} Tripwire${tripwires.length === 1 ? '' : 's'} Active` : '✓ 0 Tripwires Active'}</span>
+        ${stats.optedOutCount ? `<span class="badge badge-amber mono">${stats.optedOutCount} DNC Opt-Out</span>` : ''}
+      </div>
+      <button class="btn btn-xs" data-go="analytics">Open 6-Dials Scorecard →</button>
     </div>
 
     <!-- Manual Outreach & Revenue KPIs (No WhatsApp/Email API Response-Rate Clutter) -->
@@ -217,6 +231,11 @@ export function renderOverview() {
 }
 
 export function bindOverview(root) {
+  root.querySelector('#ov-copy-daily-dump')?.addEventListener('click', () => {
+    const { dailyDumpText } = computeAnalytics(store.state);
+    copyText(dailyDumpText, 'Copied Daily Dump summary to clipboard!');
+  });
+
   root.querySelectorAll('[data-go]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = btn.getAttribute('data-go');

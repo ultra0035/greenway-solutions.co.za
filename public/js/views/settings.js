@@ -1,7 +1,7 @@
 // Production Settings — Supabase Database Connection (Full-Table Sync + Live Diagnostics), Brand, SA EFT Banking & Backups
 
 import { esc, todayIso, formatTimeShort } from '../data.js';
-import { testSupabaseConnection, loadWorkspaceFromSupabase } from '../supabaseClient.js';
+import { testSupabaseConnection, loadWorkspaceFromSupabase, V6_MIGRATION_SQL } from '../supabaseClient.js';
 import { icon } from '../icons.js';
 import { store, copyText, showToast } from '../store.js';
 
@@ -72,6 +72,7 @@ export function renderSettings() {
             <button class="btn btn-primary btn-sm" id="sb-connect-btn">${icon('check')} Test, Save & Sync All Tables</button>
             <button class="btn btn-sm" id="sb-push-btn">${icon('upload')} Push All Data Now</button>
             <button class="btn btn-sm" id="sb-pull-btn">${icon('download')} Pull From Supabase</button>
+            <button class="btn btn-sm" id="sb-copy-v6-sql">Copy V6 Execution SQL</button>
             <button class="btn btn-sm" id="sb-copy-v5-sql">Copy V5 Funnel SQL</button>
           </div>
 
@@ -324,6 +325,10 @@ export function bindSettings(root) {
   root.querySelector('#set-clear-logs')?.addEventListener('click', () => {
     store.update((s) => ({ ...s, automationLog: [] }));
     showToast('All activity logs cleared (syncing to Supabase)');
+  });
+
+  root.querySelector('#sb-copy-v6-sql')?.addEventListener('click', () => {
+    copyText(V6_MIGRATION_SQL, 'Copied V6 Execution SQL — paste into Supabase SQL Editor & click Run!');
   });
 
   root.querySelector('#sb-copy-v5-sql')?.addEventListener('click', () => {

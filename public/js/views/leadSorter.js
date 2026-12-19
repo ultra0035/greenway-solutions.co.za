@@ -2,7 +2,7 @@
 // Replaces Profile URL Intake with direct Google Maps scraper CSV upload (Location, Rating, Reviews, Hours,
 // Website / Google Ads / DIY Site flags, Review Quotes, Deduplication, Optional Niche/City Override & Optional GPT Polish).
 
-import { esc, formatCompact, recommendOfferVariant, todayIso } from '../data.js';
+import { esc, formatCompact, recommendOfferVariant, tierBadgeClass, tierSortRank, todayIso } from '../data.js';
 import { extractLeadsFromBatch, findDuplicateContact, parseGoogleMapsCsv, scoreLead } from '../engine.js';
 import { icon } from '../icons.js';
 import { store, showToast, openModal } from '../store.js';
@@ -13,6 +13,7 @@ let extractProgress = { done: 0, total: 0, modeLabel: 'OpenAI GPT Vision' };
 let lastGptWarning = '';
 let csvNicheOverride = '';
 let csvCityOverride = '';
+let csvBatchIdOverride = '';
 
 function compressScreenshotToDataUrl(file, maxDim = 1024, quality = 0.82) {
   return new Promise((resolve) => {
@@ -61,19 +62,23 @@ function handleCsvUpload(file) {
       const parsed = parseGoogleMapsCsv(text, {
         nicheOverride: csvNicheOverride,
         cityOverride: csvCityOverride,
+        batchId: csvBatchIdOverride,
         existingContacts: existingPlusQueue,
       });
       if (!parsed.length) {
         showToast('No business rows detected in that CSV file — verify the file has rows.', true);
         return;
       }
-      const clean = parsed.filter((l) => !l.isDuplicate).length;
-      const dups = parsed.length - clean;
+      const clean = parsed.filter((l) => l.selected).length;
+      const dups = parsed.filter((l) => l.isDuplicate).length;
+      const tierX = parsed.filter((l) => l.tier === 'X').length;
+      const dnc = parsed.filter((l) => l.isDncMatch).length;
+      const tierA = parsed.filter((l) => l.tier === 'A').length;
       store.update((s) => ({
         ...s,
         leadSorterQueue: [...parsed, ...(s.leadSorterQueue || [])],
       }));
-      showToast(`Imported ${parsed.length} leads from CSV (${clean} clean, ${dups} duplicate${dups === 1 ? '' : 's'} flagged)!`);
+      showToast(`Imported ${parsed.length} leads (${tierA} Tier A · ${clean} selected · ${dups} dup · ${tierX} Tier X · ${dnc} DNC)!`);
     } catch (err) {
       showToast(`CSV parse error: ${err.message}`, true);
     }
@@ -237,12 +242,24 @@ async function runGptVisionBatch(files) {
 }
 
 export function renderLeadSorter() {
-  const queue = store.state.leadSorterQueue || [];
+  const rawQueue = store.state.leadSorterQueue || [];
+  const queue = [...rawQueue].sort((a, b) => {
+    const tDiff = tierSortRank(a.tier) - tierSortRank(b.tier);
+    if (tDiff !== 0) return tDiff;
+    const scoreA = a.dealerBuyScore ?? a.digitalGapScore ?? 0;
+    const scoreB = b.dealerBuyScore ?? b.digitalGapScore ?? 0;
+    if (scoreB !== scoreA) return scoreB - scoreA;
+    return (Number(b.reviewCount) || 0) - (Number(a.reviewCount) || 0);
+  });
   const contacts = store.state.contacts || [];
   const tab = store.ui.leadSorterTab === 'screenshots' ? 'screenshots' : 'csv';
-  const cleanCount = queue.filter((q) => !q.isDuplicate).length;
+  const cleanCount = queue.filter((q) => !q.isDuplicate && !q.isDncMatch && q.tier !== 'X').length;
   const dupCount = queue.filter((q) => q.isDuplicate).length;
-  const hotCount = queue.filter((q) => q.heatScore === 'Hot').length;
+  const tierACount = queue.filter((q) => q.tier === 'A').length;
+  const tierBCount = queue.filter((q) => q.tier === 'B').length;
+  const tierCCount = queue.filter((q) => q.tier === 'C').length;
+  const tierXCount = queue.filter((q) => q.tier === 'X').length;
+  const dncCount = queue.filter((q) => q.isDncMatch).length;
   const selectedCount = queue.filter((q) => q.selected).length;
   const noWebOrAds = queue.filter((q) => !q.website || (q.opportunityFlags || []).includes('Running Google Ads')).length;
   const gmSaved = contacts.filter((c) => c.platform === 'Google Maps').length;
@@ -252,7 +269,7 @@ export function renderLeadSorter() {
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Lead Sorter Agent</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Import Google Maps scraper CSVs (with Location, Reviews, Ratings & Hooks) or drop TikTok/Facebook screenshots — saves straight to <strong>Uncontacted</strong>.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Import raw or pre-scored Google Maps CSVs — auto-scores <strong>Tier A / B / C / X</strong>, excludes chains &amp; POPIA DNC matches, saves straight to <strong>Uncontacted</strong>.</p>
       </div>
       <div class="tabs">
         <button class="tab-btn ${tab === 'csv' ? 'active' : ''}" data-ls-tab="csv">Google Maps CSV Import</button>
@@ -265,12 +282,12 @@ export function renderLeadSorter() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Staged in Queue</span><span class="badge badge-sky">${selectedCount} selected</span></div>
         <div class="kpi-value">${queue.length}</div>
-        <div class="kpi-meta">${cleanCount} clean · ${dupCount} duplicates flagged</div>
+        <div class="kpi-meta">${cleanCount} eligible · ${dupCount} dup · ${dncCount} DNC</div>
       </div>
       <div class="kpi-card">
-        <div class="kpi-label"><span>Hot Leads Spotted</span><span class="badge badge-brand">Priority</span></div>
-        <div class="kpi-value">${hotCount}</div>
-        <div class="kpi-meta">High intent (Ads / No Site / High Reviews)</div>
+        <div class="kpi-label"><span>Tier Breakdown</span><span class="badge badge-brand">A-First</span></div>
+        <div class="kpi-value" style="font-size:20px"><span style="color:var(--sage)">A:${tierACount}</span> · <span style="color:var(--sky)">B:${tierBCount}</span> · C:${tierCCount}</div>
+        <div class="kpi-meta">${tierXCount} Tier X chain(s) auto-excluded</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>No-Web / Ads Targets</span><span class="badge badge-amber">High Value</span></div>
@@ -280,7 +297,7 @@ export function renderLeadSorter() {
       <div class="kpi-card">
         <div class="kpi-label"><span>Saved CRM Leads</span><span class="badge">${contacts.length} total</span></div>
         <div class="kpi-value">${gmSaved} <span class="text-muted" style="font-size:13px">Maps</span> / ${socialSaved} <span class="text-muted" style="font-size:13px">Social</span></div>
-        <div class="kpi-meta">Auto-deduplicated on every import</div>
+        <div class="kpi-meta">Auto-deduplicated + DNC checked</div>
       </div>
     </div>
 
@@ -296,19 +313,23 @@ export function renderLeadSorter() {
         <div class="card-header flex-wrap">
           <div>
             <h3 class="card-title">Google Maps Scraper CSV Import</h3>
-            <p class="card-subtitle">Supports Instant Data Scraper Google Maps CSVs (e.g. <code>google_(1).csv</code>) and standard business CSV exports. Instant free local parsing + auto-dedupe.</p>
+            <p class="card-subtitle">Supports Instant Data Scraper CSVs, standard exports, AND pre-scored <code>score_leads.py</code> CSVs (pass-through <code>tier</code>, <code>door</code>, <code>hook</code>, <code>stock_count</code>).</p>
           </div>
-          <span class="badge badge-brand">Extracts Location · Rating · Reviews · Hooks</span>
+          <span class="badge badge-brand">Tier A/B/C/X · Chain Exclusion · DNC</span>
         </div>
 
-        <div class="form-grid mb-3">
+        <div class="grid-3 mb-3" style="gap:10px">
           <div class="field">
-            <label>Optional Niche / Industry Override (keeps Niche Stats clean)</label>
-            <input class="input" id="ls-csv-niche" value="${esc(csvNicheOverride)}" placeholder="e.g. Plumber, Laundromat, Dog Groomer (leave blank to auto-detect)" />
+            <label>Niche / Industry Override</label>
+            <input class="input" id="ls-csv-niche" value="${esc(csvNicheOverride)}" placeholder="e.g. Plumber, Used Car Dealer" />
           </div>
           <div class="field">
-            <label>Optional City / Area Tag</label>
-            <input class="input" id="ls-csv-city" value="${esc(csvCityOverride)}" placeholder="e.g. Sandton, Randburg, Cape Town (optional)" />
+            <label>City / Area Tag</label>
+            <input class="input" id="ls-csv-city" value="${esc(csvCityOverride)}" placeholder="e.g. Sandton, Randburg" />
+          </div>
+          <div class="field">
+            <label>Batch ID (Wave Tracking)</label>
+            <input class="input mono" id="ls-csv-batch" value="${esc(csvBatchIdOverride)}" placeholder="e.g. W1-plumbers-randburg" />
           </div>
         </div>
 
@@ -318,7 +339,7 @@ export function renderLeadSorter() {
           </div>
           <div style="font-size:15.5px;font-weight:700">Drop your Google Maps Scraper <code>.csv</code> file here</div>
           <div class="text-muted text-sm mt-2">
-            Automatically parses Business Name, Niche, Street Address/Location, Star Rating, Review Count, Opening Hours, SA Phone (+27), Website, Google Ads links &amp; real Customer Review Quotes.
+            Auto-scores Digital Gap (0–10) &amp; Dealer Buy Score (0–10), flags SA mobile numbers (06/07/08), excludes national chains (Tier X), and passes through pre-scored columns.
           </div>
           <div class="flex justify-center gap-2 mt-4 flex-wrap" style="justify-content:center">
             <button class="btn btn-primary" id="ls-csv-pick-btn">${icon('upload')} Select Google Maps CSV File</button>
@@ -358,13 +379,13 @@ export function renderLeadSorter() {
     <div class="card">
       <div class="card-header flex-wrap">
         <div>
-          <h3 class="card-title">Extracted Lead Queue (${queue.length})</h3>
+          <h3 class="card-title">Extracted Lead Queue (${queue.length}) — Sorted Tier A First</h3>
           <p class="card-subtitle">
-            Review scraped Location, Reviews &amp; Opportunity Flags before saving to Contacts CRM as <strong>Uncontacted</strong>.
+            Tier X chains, duplicates &amp; POPIA DNC matches are auto-deselected (still visible below so you can manually override).
           </p>
         </div>
         <div class="flex items-center gap-2 flex-wrap">
-          <button class="btn btn-sm" id="ls-select-clean" ${queue.length ? '' : 'disabled'}>Select Clean (${cleanCount})</button>
+          <button class="btn btn-sm" id="ls-select-clean" ${queue.length ? '' : 'disabled'}>Select Eligible (${cleanCount})</button>
           <button class="btn btn-sm" id="ls-polish-gpt" ${selectedCount && !isPolishingCsv ? '' : 'disabled'}>${icon('sparkles', 13)} ${isPolishingCsv ? 'GPT Polishing...' : 'Ask GPT to Polish Hooks'}</button>
           <button class="btn btn-sm" id="ls-clear-queue" ${queue.length ? '' : 'disabled'}>Clear Queue</button>
           <button class="btn btn-primary btn-sm" id="ls-approve-selected" ${selectedCount ? '' : 'disabled'}>
@@ -379,71 +400,81 @@ export function renderLeadSorter() {
             <thead>
               <tr>
                 <th style="width:36px"><input type="checkbox" id="ls-toggle-all" ${selectedCount === queue.length && queue.length ? 'checked' : ''} /></th>
-                <th>Business & Niche</th>
-                <th>Location & Hours</th>
-                <th>Rating & Reviews</th>
-                <th>Phone & Website</th>
-                <th>Interesting Hooks & Review</th>
+                <th>Tier &amp; Score</th>
+                <th>Business &amp; Niche</th>
+                <th>Location &amp; Rating</th>
+                <th>Phone &amp; Website</th>
+                <th>Door &amp; Opening Hook</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              ${queue.slice(0, 150).map((lead) => `
-                <tr style="${lead.isDuplicate ? 'opacity:0.65' : ''}">
-                  <td><input type="checkbox" data-ls-check="${esc(lead.id)}" ${lead.selected ? 'checked' : ''} /></td>
-                  <td>
-                    <div class="font-semibold">${esc(lead.company)}</div>
-                    <div class="text-xs text-muted">${esc(lead.industry)} · <span class="badge ${lead.platform === 'Google Maps' ? 'badge-brand' : 'badge-sky'}" style="font-size:10px;padding:1px 6px">${esc(lead.platform)}</span></div>
-                  </td>
-                  <td>
-                    <div class="text-xs">${esc(lead.location || '—')}</div>
-                    ${lead.businessHours ? `<div class="text-xs text-muted">${esc(lead.businessHours)}</div>` : ''}
-                  </td>
-                  <td>
-                    ${lead.rating > 0
-                      ? `<div class="mono text-xs font-bold" style="color:var(--amber)">★ ${lead.rating.toFixed(1)} <span class="text-muted" style="font-weight:500">(${lead.reviewCount || 0})</span></div>`
-                      : lead.followers > 0
-                        ? `<div class="mono text-xs">${formatCompact(lead.followers)} fol</div>`
-                        : `<span class="text-xs text-muted">No rating</span>`}
-                  </td>
-                  <td>
-                    <div class="mono text-xs">${esc(lead.phone || '—')}</div>
-                    <div class="text-xs mt-1">
-                      ${lead.website
-                        ? `<a href="${esc(lead.website)}" target="_blank" style="color:var(--sage)">${esc(lead.website.replace(/^https?:\/\//, '').slice(0, 26))}</a>`
-                        : (lead.opportunityFlags || []).includes('Running Google Ads')
-                          ? `<span class="badge badge-sky" style="font-size:10px">Running Ads</span>`
-                          : `<span class="badge badge-amber" style="font-size:10px">No Website</span>`}
-                    </div>
-                  </td>
-                  <td style="max-width:280px">
-                    <div class="flex flex-wrap gap-1" style="gap:4px;margin-bottom:4px">
-                      ${(lead.opportunityFlags || []).slice(0, 3).map((f) => `<span class="badge ${f === 'Running Google Ads' ? 'badge-sky' : f === 'No Website' || f.startsWith('DIY') ? 'badge-amber' : ''}" style="font-size:9.5px;padding:1px 6px">${esc(f)}</span>`).join('')}
-                    </div>
-                    <div class="text-xs text-secondary" style="white-space:normal;line-height:1.4">
-                      ${lead.reviewSnippet ? `<em>"${esc(lead.reviewSnippet.slice(0, 95))}${lead.reviewSnippet.length > 95 ? '...' : ''}"</em>` : esc((lead.extractedInfo || '').slice(0, 110))}
-                    </div>
-                  </td>
-                  <td>
-                    ${lead.isDuplicate
-                      ? `<span class="badge badge-red">Duplicate</span>`
-                      : `<span class="badge ${lead.heatScore === 'Hot' ? 'badge-brand' : lead.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(lead.heatScore)}</span>`}
-                  </td>
-                  <td>
-                    <div class="flex gap-2">
-                      <button class="btn btn-xs" data-ls-inspect="${esc(lead.id)}">Edit</button>
-                      <button class="btn btn-xs btn-ghost" data-ls-remove="${esc(lead.id)}" style="color:var(--red)">✕</button>
-                    </div>
-                  </td>
-                </tr>
-              `).join('')}
+              ${queue.slice(0, 150).map((lead) => {
+                const tier = lead.tier || 'C';
+                const hasDealer = lead.dealerBuyScore !== null && lead.dealerBuyScore !== undefined;
+                const dimRow = lead.isDuplicate || lead.isDncMatch || tier === 'X';
+                return `
+                  <tr style="${dimRow ? 'opacity:0.65' : ''}">
+                    <td><input type="checkbox" data-ls-check="${esc(lead.id)}" ${lead.selected ? 'checked' : ''} /></td>
+                    <td>
+                      <span class="badge ${tierBadgeClass(tier)} mono font-bold">Tier ${esc(tier)}</span>
+                      <div class="mono text-xs text-muted mt-1">Gap ${lead.digitalGapScore ?? 0}/10</div>
+                      ${hasDealer ? `<div class="mono text-xs" style="color:var(--sky)">Dlr ${lead.dealerBuyScore}/10</div>` : ''}
+                      ${lead.stockCount ? `<div class="mono text-xs text-muted">${lead.stockCount} stock</div>` : ''}
+                    </td>
+                    <td>
+                      <div class="font-semibold">${esc(lead.company)}</div>
+                      <div class="text-xs text-muted">${esc(lead.industry)}${lead.nicheGroup ? ` · <span class="mono">${esc(lead.nicheGroup)}</span>` : ''}</div>
+                    </td>
+                    <td>
+                      <div class="text-xs">${esc(lead.location || '—')}</div>
+                      ${lead.rating > 0
+                        ? `<div class="mono text-xs font-bold mt-1" style="color:var(--amber)">★ ${lead.rating.toFixed(1)} <span class="text-muted" style="font-weight:500">(${lead.reviewCount || 0})</span></div>`
+                        : lead.followers > 0
+                          ? `<div class="mono text-xs mt-1">${formatCompact(lead.followers)} fol</div>`
+                          : `<span class="text-xs text-muted">No rating</span>`}
+                    </td>
+                    <td>
+                      <div class="mono text-xs">${esc(lead.phone || '—')}</div>
+                      <div class="text-xs mt-1">
+                        ${lead.website
+                          ? `<a href="${esc(lead.website)}" target="_blank" style="color:var(--sage)">${esc(lead.website.replace(/^https?:\/\//, '').slice(0, 26))}</a>`
+                          : (lead.opportunityFlags || []).includes('Running Google Ads')
+                            ? `<span class="badge badge-sky" style="font-size:10px">Running Ads</span>`
+                            : `<span class="badge badge-amber" style="font-size:10px">No Website</span>`}
+                      </div>
+                    </td>
+                    <td style="max-width:290px">
+                      ${lead.door ? `<div class="badge badge-brand" style="font-size:9.5px;padding:1px 6px;margin-bottom:4px">${esc(lead.door)}</div>` : ''}
+                      <div class="text-xs text-secondary" style="white-space:normal;line-height:1.4">
+                        ${esc((lead.hook || lead.extractedInfo || '').slice(0, 125))}${(lead.hook || lead.extractedInfo || '').length > 125 ? '...' : ''}
+                      </div>
+                    </td>
+                    <td>
+                      ${lead.isDncMatch
+                        ? `<span class="badge badge-red">DNC Opt-Out</span>`
+                        : lead.isDuplicate
+                          ? `<span class="badge badge-red">Duplicate</span>`
+                          : tier === 'X'
+                            ? `<span class="badge badge-red">Chain (Tier X)</span>`
+                            : `<span class="badge ${lead.heatScore === 'Hot' ? 'badge-brand' : lead.heatScore === 'Warm' ? 'badge-amber' : ''}">${esc(lead.heatScore)}</span>`}
+                    </td>
+                    <td>
+                      <div class="flex gap-2">
+                        <button class="btn btn-xs" data-ls-inspect="${esc(lead.id)}">Edit</button>
+                        <button class="btn btn-xs btn-ghost" data-ls-remove="${esc(lead.id)}" style="color:var(--red)">✕</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
         </div>
       ` : `
         <div style="text-align:center;padding:34px 16px" class="text-muted text-sm">
-          Queue is empty. Drop a Google Maps scraper <code>.csv</code> file or social screenshots above to extract rich leads.
+          Queue is empty. Drop a Google Maps scraper <code>.csv</code> (raw or pre-scored) or social screenshots above.
         </div>
       `}
     </div>
@@ -469,8 +500,11 @@ function openInspectModal(leadId) {
         <div class="field"><label>Business Hours</label><input class="input" name="businessHours" value="${esc(lead.businessHours || '')}" /></div>
         <div class="field"><label>Star Rating (0–5)</label><input class="input mono" type="number" step="0.1" min="0" max="5" name="rating" value="${lead.rating || 0}" /></div>
         <div class="field"><label>Review Count</label><input class="input mono" type="number" name="reviewCount" value="${lead.reviewCount || 0}" /></div>
+        <div class="field"><label>Dealer Stock Count (Optional)</label><input class="input mono" type="number" min="0" name="stockCount" value="${lead.stockCount ?? ''}" placeholder="e.g. 32" /></div>
+        <div class="field"><label>Entry Door / Offer Angle</label><input class="input" name="door" value="${esc(lead.door || '')}" /></div>
+        <div class="field span-2"><label>Opening Hook (1st Message Angle)</label><textarea class="textarea" name="hook">${esc(lead.hook || '')}</textarea></div>
         <div class="field span-2"><label>Customer Review Quote</label><input class="input" name="reviewSnippet" value="${esc(lead.reviewSnippet || '')}" /></div>
-        <div class="field span-2"><label>Scraped Insights / Outreach Hook</label><textarea class="textarea" name="extractedInfo">${esc(lead.extractedInfo || '')}</textarea></div>
+        <div class="field span-2"><label>Scraped Insights / Notes</label><textarea class="textarea" name="extractedInfo">${esc(lead.extractedInfo || '')}</textarea></div>
       </form>
     `,
     footerHtml: `<button class="btn" id="ls-mod-cancel">Cancel</button><button class="btn btn-primary" id="ls-mod-save">Save Changes</button>`,
@@ -478,6 +512,7 @@ function openInspectModal(leadId) {
       modalRoot.querySelector('#ls-mod-cancel')?.addEventListener('click', close);
       modalRoot.querySelector('#ls-mod-save')?.addEventListener('click', () => {
         const fd = new FormData(modalRoot.querySelector('#ls-edit-form'));
+        const stockRaw = String(fd.get('stockCount') || '').trim();
         const updated = {
           ...lead,
           company: String(fd.get('company') || '').trim(),
@@ -490,16 +525,25 @@ function openInspectModal(leadId) {
           businessHours: String(fd.get('businessHours') || '').trim(),
           rating: Number(fd.get('rating')) || 0,
           reviewCount: Number(fd.get('reviewCount')) || 0,
+          stockCount: stockRaw !== '' ? Number(stockRaw) : null,
           reviewSnippet: String(fd.get('reviewSnippet') || '').trim(),
           extractedInfo: String(fd.get('extractedInfo') || '').trim(),
         };
         const scored = scoreLead(updated);
+        const manualDoor = String(fd.get('door') || '').trim();
+        const manualHook = String(fd.get('hook') || '').trim();
         store.update((s) => ({
           ...s,
-          leadSorterQueue: s.leadSorterQueue.map((q) => (q.id === leadId ? { ...updated, ...scored } : q)),
+          leadSorterQueue: s.leadSorterQueue.map((q) => (q.id === leadId ? {
+            ...updated,
+            ...scored,
+            door: manualDoor || scored.door,
+            hook: manualHook || scored.hook,
+            isExcludedTier: scored.tier === 'X',
+          } : q)),
         }));
         close();
-        showToast(`Updated ${updated.company}`);
+        showToast(`Updated ${updated.company} (Tier ${scored.tier})`);
       });
     },
   });
@@ -515,6 +559,9 @@ export function bindLeadSorter(root) {
   });
   root.querySelector('#ls-csv-city')?.addEventListener('input', (e) => {
     csvCityOverride = e.target.value;
+  });
+  root.querySelector('#ls-csv-batch')?.addEventListener('input', (e) => {
+    csvBatchIdOverride = e.target.value;
   });
 
   const csvInput = root.querySelector('#ls-csv-input');
@@ -574,7 +621,13 @@ export function bindLeadSorter(root) {
   });
 
   root.querySelector('#ls-select-clean')?.addEventListener('click', () => {
-    store.update((s) => ({ ...s, leadSorterQueue: s.leadSorterQueue.map((q) => ({ ...q, selected: !q.isDuplicate })) }));
+    store.update((s) => ({
+      ...s,
+      leadSorterQueue: s.leadSorterQueue.map((q) => ({
+        ...q,
+        selected: !q.isDuplicate && !q.isDncMatch && q.tier !== 'X',
+      })),
+    }));
   });
 
   root.querySelector('#ls-polish-gpt')?.addEventListener('click', runGptPolishSelected);
@@ -605,9 +658,10 @@ export function bindLeadSorter(root) {
       .replace(/[^a-z0-9]+/g, '_')
       .replace(/^_|_$/g, '')
       .slice(0, 22) || 'batch';
-    const batchId = `batch_${today}_${slugNiche}`;
+    const defaultBatchId = String(csvBatchIdOverride || '').trim() || `batch_${today}_${slugNiche}`;
 
     const newContacts = chosen.map((q, idx) => {
+      const rowBatch = q.batchId || defaultBatchId;
       const base = {
         id: `c_ls_${Date.now()}_${idx}`,
         name: q.name || q.company,
@@ -632,13 +686,22 @@ export function bindLeadSorter(root) {
         extractedInfo: q.extractedInfo || '',
         opportunityFlags: q.opportunityFlags || [],
         heatScore: q.heatScore || 'Warm',
+        tier: q.tier || '',
+        digitalGapScore: Number(q.digitalGapScore) || 0,
+        dealerBuyScore: q.dealerBuyScore ?? null,
+        nicheGroup: q.nicheGroup || '',
+        door: q.door || '',
+        hook: q.hook || '',
+        stockCount: q.stockCount ?? null,
+        proposalRequestedAt: null,
+        optedOut: false,
         saveDate: q.saveDate || today,
         stage: 'Uncontacted',
         stageChangedAt: nowIso,
         dealValueZar: 0,
         outboundCount: 0,
         leadOrigin: 'cold_outreach',
-        batchId,
+        batchId: rowBatch,
         batchDate: today,
         offerVariant: '',
         firstContactedAt: null,
@@ -664,13 +727,13 @@ export function bindLeadSorter(root) {
           {
             id: `al_${Date.now()}`,
             timestamp: nowIso,
-            text: `Lead Sorter saved ${newContacts.length} lead(s) in ${batchId} (Uncontacted).`,
+            text: `Lead Sorter saved ${newContacts.length} lead(s) in ${defaultBatchId} (Uncontacted).`,
           },
           ...(s.automationLog || []),
         ].slice(0, 40),
       }),
       { immediate: true }
     );
-    showToast(`Saved ${newContacts.length} lead(s) in ${batchId}!`);
+    showToast(`Saved ${newContacts.length} lead(s) in ${defaultBatchId}!`);
   });
 }

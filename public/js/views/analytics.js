@@ -8,7 +8,8 @@
 
 import { esc, formatZar, SA_VAT_THRESHOLD_ZAR, stageBadgeClass } from '../data.js';
 import { computeAnalytics } from '../engine.js';
-import { store } from '../store.js';
+import { icon } from '../icons.js';
+import { store, copyText } from '../store.js';
 
 let activeSegTab = 'niche'; // 'niche' | 'batch' | 'offer' | 'signal'
 
@@ -110,16 +111,62 @@ export function renderAnalytics() {
         : sb.byNiche;
 
   const over7Count = a.stuckLeads.filter((l) => l.isOver7Days).length;
+  const dials = a.sixDials || [];
+  const tripwires = a.activeTripwires || [];
+  const dg = a.dealerGate || { conversations: 0, paidOrSprint: 0, targetConvos: 10, targetPaid: 3, unlocked: false };
+  const wip = a.wipStatus || { activeBuilds: 0, cap: 3, atCap: false, overCap: false };
 
   return `
     <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
       <div>
         <h2 style="margin:0;font-size:21px;font-weight:750;letter-spacing:-0.025em">Funnel &amp; Growth Statistics</h2>
-        <p class="text-muted text-sm" style="margin:3px 0 0">Honest conversion telemetry — existing clients excluded from cold rates, sample sizes on every %, R60k/mo goal tracking.</p>
+        <p class="text-muted text-sm" style="margin:3px 0 0">Execution Plan v1 (19 Dec 2026) — 6 Dials &amp; Tripwires, honest denominators, Dealership Gate, WIP cap &amp; R60k/mo tracking.</p>
       </div>
       <div class="flex items-center gap-2 flex-wrap">
+        <button class="btn btn-primary btn-sm" id="an-copy-daily-dump">${icon('copy', 13)} Copy Daily Dump</button>
+        <span class="badge ${wip.overCap ? 'badge-red' : wip.atCap ? 'badge-amber' : 'badge-brand'} mono">WIP ${wip.activeBuilds}/${wip.cap}</span>
         <span class="badge badge-sky">Friday Review · 15 min</span>
-        <span class="badge badge-brand">Min Sample: n ≥ ${sb.minSampleSize}</span>
+      </div>
+    </div>
+
+    <!-- 0. 6-DIALS WEEKLY SCORECARD, TRIPWIRES & DEALERSHIP VALIDATION GATE -->
+    <div class="card mb-4">
+      <div class="card-header flex-wrap">
+        <div>
+          <h3 class="card-title">0. Six Dials Weekly Scorecard &amp; Tripwires</h3>
+          <p class="card-subtitle">Fix conversion dials before cranking volume · Cold mix: <strong>55% Websites · 25% Dealers · 20% Fleet</strong> · Pace: <strong>15–20/day Mon–Fri</strong></p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="badge ${tripwires.length ? 'badge-red' : 'badge-brand'}">${tripwires.length ? `⚠ ${tripwires.length} Tripwire${tripwires.length === 1 ? '' : 's'} Triggered` : '✓ 0 Tripwires Triggered'}</span>
+          <span class="badge ${dg.unlocked ? 'badge-brand' : 'badge-sky'} mono">Dealer Gate: ${dg.conversations}/${dg.targetConvos} convos · ${dg.paidOrSprint}/${dg.targetPaid} paid</span>
+        </div>
+      </div>
+
+      <div class="grid-3" style="gap:10px">
+        ${dials.map((d) => `
+          <div style="padding:12px 13px;border-radius:10px;background:${d.tripwireActive ? 'var(--red-soft)' : 'var(--surface-elevated)'};border:1px solid ${d.tripwireActive ? 'var(--red)' : 'var(--border)'}">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-bold">#${d.num} ${esc(d.label)}</span>
+              <span class="badge ${d.tripwireActive ? 'badge-red' : 'badge-brand'}" style="font-size:9.5px">${d.tripwireActive ? 'TRIPWIRE' : 'OK'}</span>
+            </div>
+            <div class="mono font-bold mt-2" style="font-size:16px">${esc(d.today)}</div>
+            <div class="text-xs text-muted mt-1">Target: <strong class="mono">${esc(d.target)}</strong></div>
+            <div class="text-xs mt-1" style="color:${d.tripwireActive ? 'var(--red)' : 'var(--text-secondary)'}">${esc(d.tripwireNote)}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="flex items-center justify-between flex-wrap gap-3 mt-3" style="padding:10px 13px;border-radius:9px;background:var(--bg-subtle);border:1px solid var(--border)">
+        <div class="text-xs">
+          <strong>Dealership Manager Validation Gate:</strong>
+          <span class="mono">${dg.conversations}/${dg.targetConvos}</span> conversations ·
+          <span class="mono">${dg.paidOrSprint}/${dg.targetPaid}</span> paid Discovery Sprints/Pilots
+          <span class="text-muted">(${dg.unlocked ? 'Gate unlocked — ready to build!' : 'Build product ONLY after 3 paid sprints/pilots.'})</span>
+        </div>
+        <div class="text-xs text-muted">
+          POPIA DNC: <strong class="mono">${a.optedOutCount || 0}</strong> opted-out ·
+          WIP Cap: <strong class="mono" style="color:${wip.overCap ? 'var(--red)' : 'inherit'}">${wip.activeBuilds}/${wip.cap}</strong>
+        </div>
       </div>
     </div>
 
@@ -539,6 +586,11 @@ export function renderAnalytics() {
 }
 
 export function bindAnalytics(root) {
+  root.querySelector('#an-copy-daily-dump')?.addEventListener('click', () => {
+    const { dailyDumpText } = computeAnalytics(store.state);
+    copyText(dailyDumpText, 'Copied Daily Dump summary to clipboard!');
+  });
+
   root.querySelectorAll('[data-seg-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeSegTab = btn.getAttribute('data-seg-tab') || 'niche';
