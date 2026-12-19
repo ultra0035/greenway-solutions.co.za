@@ -28,8 +28,8 @@ import {
 } from './data.js';
 
 const SOCIAL_ONLY_HOSTS_RE = /(facebook\.com|instagram\.com|tiktok\.com|fb\.me|wa\.me|whatsapp\.com)/i;
-const DIY_HOST_RE = /(wixsite\.com|wix\.com|weebly\.com|blogspot\.|sites\.google\.com|business\.site|godaddysites\.com|lovable\.app|wordpress\.com|yolasite|webnode|jimdo|mystrikingly|carrd\.co|square\.site|myshopify\.com|linktr\.ee)/i;
-const DIY_SITE_RE = /(lovable\.app|wixsite\.com|linktr\.ee|carrd\.co|business\.site|weebly\.com|wordpress\.com|blogspot\.|sites\.google\.com|godaddysites\.com|yolasite|webnode|jimdo|mystrikingly|square\.site|myshopify\.com|facebook\.com|instagram\.com|tiktok\.com|fb\.me|wa\.me|whatsapp\.com)/i;
+const DIY_HOST_RE = /(wixsite\.com|wix\.com|weebly\.com|blogspot\.|sites\.google\.com|business\.site|godaddysites\.com|lovable\.app|base44\.app|wordpress\.com|yolasite|webnode|jimdo|mystrikingly|carrd\.co|square\.site|myshopify\.com|linktr\.ee|canva\.com|website3\.me|github\.io)/i;
+const DIY_SITE_RE = /(lovable\.app|base44\.app|wixsite\.com|linktr\.ee|carrd\.co|business\.site|weebly\.com|wordpress\.com|blogspot\.|sites\.google\.com|godaddysites\.com|yolasite|webnode|jimdo|mystrikingly|square\.site|myshopify\.com|canva\.com|website3\.me|github\.io|facebook\.com|instagram\.com|tiktok\.com|fb\.me|wa\.me|whatsapp\.com)/i;
 const AD_REDIRECT_RE = /google\.com\/aclk/i;
 const SA_MOBILE_LOCAL_RE = /^0(6\d|7\d|8[1-4])\d{7}$/;
 
@@ -38,6 +38,7 @@ const CHAIN_KEYWORDS = [
   'dhl', 'fedex', 'ups ', 'aramex', 'courier guy', 'fastway', 'dawn wing', 'pargo',
   'ram hand', 'dsv', 'kwikfit', 'kwik fit', 'midas', 'tiger wheel', 'supa quick',
   'makro', 'builders ', 'cashbuild', 'pick n pay', 'uber', 'bolt ', 'indrive',
+  'rentokil', 'pest control specialists',
 ];
 
 const FRANCHISE_BRANDS = [
@@ -360,8 +361,12 @@ function cleanWebsiteUrl(rawUrl) {
   }
 }
 
+function stripLeadingBullet(val) {
+  return String(val || '').replace(/^[\s·•\-]+/, '').trim();
+}
+
 function isPhoneLike(val) {
-  const s = String(val || '').trim();
+  const s = stripLeadingBullet(val);
   if (!s) return false;
   const digits = s.replace(/\D/g, '');
   return digits.length >= 9 && digits.length <= 13 && /^[\d\s+\-()]+$/.test(s);
@@ -372,12 +377,32 @@ function isHoursToken(val) {
 }
 
 function isAddressLike(val) {
-  const s = String(val || '').trim();
-  if (!s || s === '·' || s.length < 4) return false;
+  const s = stripLeadingBullet(val);
+  if (!s || s.length < 4) return false;
   if (isHoursToken(s) || isPhoneLike(s)) return false;
-  if (/^(website|directions|on-site services|online estimates)$/i.test(s)) return false;
+  if (/^(website|directions|on-site services|online estimates|no reviews)$/i.test(s)) return false;
   if (/^https?:\/\//i.test(s)) return false;
-  return /\d/.test(s) || /(rd|road|st|street|ave|avenue|dr|drive|cres|way|lane|ln|blvd|shop|floor|mall|centre|center|building|place|park|ext|sandton|randburg|johannesburg|pretoria|cape town|durban|fourways|bryanston|roodepoort|centurion|midrand)/i.test(s);
+  return /\d/.test(s) || /(rd|road|st|street|ave|avenue|dr|drive|cres|way|lane|ln|blvd|shop|floor|mall|centre|center|building|place|park|ext|sandton|randburg|johannesburg|pretoria|cape town|durban|fourways|bryanston|roodepoort|centurion|midrand|edenvale|boksburg)/i.test(s);
+}
+
+function extractAddressFromMapsUrl(url, companyName = '') {
+  const s = String(url || '').trim();
+  const m = s.match(/google\.com\/maps\/dir\/\/([^/]+)\//i);
+  if (!m) return '';
+  try {
+    const decoded = decodeURIComponent(m[1].replace(/\+/g, ' ')).trim();
+    const parts = decoded.split(',').map((p) => p.trim()).filter(Boolean);
+    const compLow = String(companyName || '').trim().toLowerCase();
+    // Drop leading business name segment if it matches company
+    if (parts.length > 1 && compLow && parts[0].toLowerCase().includes(compLow.slice(0, Math.min(8, compLow.length)))) {
+      parts.shift();
+    } else if (parts.length > 2 && /^unit\s+\d+/i.test(parts[0]) && compLow && parts[1].toLowerCase().includes(compLow.slice(0, 6))) {
+      parts.splice(0, 2);
+    }
+    return parts.join(', ');
+  } catch {
+    return '';
+  }
 }
 
 function parseReviewCount(raw) {
@@ -423,6 +448,7 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
   const headers = rows[0].map((h) => String(h || '').trim());
   const lowerHeaders = headers.map((h) => h.toLowerCase());
   const isInstantMaps = lowerHeaders.includes('xxvwce') || lowerHeaders.includes('hfpxzc href') || lowerHeaders.includes('w4efsd');
+  const isInstantLocalPack = lowerHeaders.includes('osrxxb') || lowerHeaders.some((h) => h.startsWith('rllt__details') || h.startsWith('yyljef href'));
 
   const findCol = (...patterns) => {
     for (const pat of patterns) {
@@ -434,16 +460,16 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
 
   const colMap = {
     mapsUrl: findCol('hfpxzc href', /maps.*url|google.*url|place.*url|url|link/),
-    company: findCol('xxvwce', /^(company|business|business name|title|name)$/, /business|company|title|name/),
-    rating: findCol('mw4etd', /^(rating|stars|score)$/, /rating|star/),
-    reviews: findCol('uy7f9', /^(reviews|review count|reviews_count|total reviews)$/, /review.*count|reviews/),
+    company: findCol('xxvwce', 'osrxxb', /^(company|business|business name|title|name)$/, /business|company|title|name/),
+    rating: findCol('mw4etd', 'yi40hd', /^(rating|stars|score)$/, /rating|star/),
+    reviews: findCol('uy7f9', 'rdapee', /^(reviews|review count|reviews_count|total reviews)$/, /review.*count|reviews/),
     category: findCol('w4efsd', /^(category|industry|niche|type)$/, /category|industry|niche/),
     phone: findCol('usdlk', /^(phone|telephone|mobile|whatsapp|phone number)$/, /phone|tel|mobile|whatsapp/),
     email: findCol(/email|e-mail/),
     website: findCol('lcr4fd href', /^(website|site|web|domain)$/, /website|site/),
     location: findCol(/^(address|location|street|city|area|suburb)$/, /address|location|street|city/),
     hours: findCol(/^(hours|open|opening hours|business hours)$/, /hours/),
-    reviewSnippet: findCol('ah5ghc', /snippet|review.*text|highlight|comment|notes|description/),
+    reviewSnippet: findCol('ah5ghc', 'udywh', /snippet|review.*text|highlight|comment|notes|description/),
     // V6 optional pre-scored / dealer / batch columns
     sponsored: findCol('sponsored', 'is_ad', /^(ad|promoted)$/),
     stockCount: findCol('stock_count', 'stock', /stock.*count/),
@@ -457,10 +483,24 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     flagsCol: findCol('flags'),
   };
 
-  // Extra W4Efsd columns in Instant Data Scraper hold shifting address & hours tokens
+  // Extra W4Efsd columns in Instant Data Scraper (Maps) hold shifting address & hours tokens
   const w4Cols = lowerHeaders
     .map((h, i) => (/^w4efsd(\s+\d+)?$/.test(h) ? i : -1))
     .filter((i) => i !== -1);
+
+  // Google Search Local Pack columns (`rllt__details *` & `yYlJEf href*` / `QuU3Wb*` pairs)
+  const rlltCols = lowerHeaders
+    .map((h, i) => (/^rllt__details(\s+\d+)?$/.test(h) ? i : -1))
+    .filter((i) => i !== -1);
+  const localLinkPairs = lowerHeaders
+    .map((h, i) => {
+      const m = h.match(/^yyljef href(?:\s+(\d+))?$/);
+      if (!m) return null;
+      const suffix = m[1] ? ` ${m[1]}` : '';
+      const labelIdx = lowerHeaders.indexOf(`quu3wb${suffix}`);
+      return { urlIdx: i, labelIdx };
+    })
+    .filter(Boolean);
 
   const saveDate = todayIso();
   const seenSoFar = [...existingContacts];
@@ -474,21 +514,37 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     const company = get(colMap.company);
     if (!company) continue;
 
-    const googleMapsUrl = get(colMap.mapsUrl);
+    let googleMapsUrl = get(colMap.mapsUrl);
     const rating = parseRating(get(colMap.rating));
     const reviewCount = parseReviewCount(get(colMap.reviews));
     let industry = String(nicheOverride || '').trim() || get(colMap.category) || 'General';
     if (industry === '·') industry = 'General';
 
-    let phone = get(colMap.phone);
+    let phone = stripLeadingBullet(get(colMap.phone));
     if (!phone) {
       const foundPhone = cols.find((c) => isPhoneLike(c));
-      if (foundPhone) phone = String(foundPhone).trim();
+      if (foundPhone) phone = stripLeadingBullet(foundPhone);
     }
     phone = normalizeSaPhone(phone);
 
     const email = get(colMap.email);
-    const { website, runningGoogleAds: urlIsAd } = cleanWebsiteUrl(get(colMap.website));
+    let rawWebsite = get(colMap.website);
+
+    // Local Pack (`yYlJEf href` / `QuU3Wb`) distinguishes Website vs Directions links by button label
+    if (isInstantLocalPack && localLinkPairs.length) {
+      for (const pair of localLinkPairs) {
+        const href = get(pair.urlIdx);
+        const lbl = get(pair.labelIdx).toLowerCase();
+        if (!href) continue;
+        if (lbl === 'directions' || /google\.com\/maps\//i.test(href)) {
+          if (!googleMapsUrl) googleMapsUrl = href;
+        } else if (!rawWebsite && (lbl === 'website' || /^https?:\/\//i.test(href))) {
+          rawWebsite = href;
+        }
+      }
+    }
+
+    const { website, runningGoogleAds: urlIsAd } = cleanWebsiteUrl(rawWebsite);
     const sponsoredRaw = get(colMap.sponsored).toLowerCase();
     const runningGoogleAds = urlIsAd || ['1', 'true', 'yes', 'sponsored', 'ad'].includes(sponsoredRaw);
 
@@ -505,14 +561,40 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
         const val = get(idx);
         if (!val || val === '·') continue;
         if (isHoursToken(val)) {
-          hourPieces.push(val.replace(/^·\s*/, '').trim());
+          hourPieces.push(stripLeadingBullet(val));
         } else if (!location && isAddressLike(val)) {
-          location = val.replace(/^Hi Address is,?\s*/i, '').trim();
+          location = stripLeadingBullet(val).replace(/^Hi Address is,?\s*/i, '').trim();
         }
       }
       if (!businessHours && hourPieces.length) {
         businessHours = [...new Set(hourPieces)].join(' · ');
       }
+    }
+
+    // Parse shifting Local Pack detail tokens (`7+ years in business · Sandton`, `· 065 ...`, `· Closes 12 am`, `Open`)
+    if (isInstantLocalPack && rlltCols.length) {
+      const hourPieces = [];
+      let suburbHint = '';
+      for (const idx of rlltCols) {
+        const raw = get(idx);
+        if (!raw || raw === '·' || /^no reviews$/i.test(raw)) continue;
+        if (isPhoneLike(raw)) continue;
+        if (isHoursToken(raw)) {
+          hourPieces.push(stripLeadingBullet(raw));
+          continue;
+        }
+        const parts = raw.split('·').map((p) => p.trim()).filter(Boolean);
+        for (const pt of parts) {
+          if (/years?\s+in\s+business/i.test(pt)) continue;
+          if (!suburbHint && isAddressLike(pt)) suburbHint = pt;
+        }
+      }
+      if (!businessHours && hourPieces.length) {
+        businessHours = [...new Set(hourPieces)].join(' · ');
+      }
+      // Prefer full street address embedded in Directions URL, else suburb hint
+      const addrFromUrl = extractAddressFromMapsUrl(googleMapsUrl, company);
+      if (!location) location = addrFromUrl || suburbHint;
     }
 
     const cityClean = String(cityOverride || '').trim();
@@ -522,12 +604,12 @@ export function parseGoogleMapsCsv(csvText, { nicheOverride = '', cityOverride =
     }
 
     const rawSnippet = get(colMap.reviewSnippet);
-    const reviewSnippet = cleanReviewQuote(rawSnippet);
+    const reviewSnippet = /^no reviews$/i.test(rawSnippet) ? '' : cleanReviewQuote(rawSnippet);
     const serviceBadge = /^(on-site services|online estimates)$/i.test(rawSnippet) ? rawSnippet : '';
 
     const draft = {
       id: `csv_${Date.now()}_${r}_${Math.random().toString(36).slice(2, 6)}`,
-      sourceScreenshotName: 'Google Maps CSV',
+      sourceScreenshotName: isInstantLocalPack ? 'Google Local Pack CSV' : 'Google Maps CSV',
       previewDataUrl: null,
       platform: 'Google Maps',
       handle: '',

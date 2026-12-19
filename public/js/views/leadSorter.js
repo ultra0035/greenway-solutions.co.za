@@ -312,8 +312,8 @@ export function renderLeadSorter() {
       <div class="card mb-4">
         <div class="card-header flex-wrap">
           <div>
-            <h3 class="card-title">Google Maps Scraper CSV Import</h3>
-            <p class="card-subtitle">Supports Instant Data Scraper CSVs, standard exports, AND pre-scored <code>score_leads.py</code> CSVs (pass-through <code>tier</code>, <code>door</code>, <code>hook</code>, <code>stock_count</code>).</p>
+            <h3 class="card-title">Google Maps &amp; Local Search CSV Import</h3>
+            <p class="card-subtitle">Supports Google Maps side-panel CSVs, <strong>Google Search Local Pack CSVs</strong> (<code>OSrXXb</code>), Outscraper exports &amp; pre-scored <code>score_leads.py</code> CSVs.</p>
           </div>
           <span class="badge badge-brand">Tier A/B/C/X · Chain Exclusion · DNC</span>
         </div>
